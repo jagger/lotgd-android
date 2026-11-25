@@ -1,0 +1,30 @@
+{
+ "armor.html": {
+  "navs": 15,
+  "forms": 0,
+  "stats": 29,
+  "body": 242,
+  "title": "Pegasus Armor"
+ },
+ "forest.html": {
+  "navs": 6,
+  "forms": 0,
+  "stats": 29,
+  "body": 91,
+  "title": "The Forest"
+ },
+ "healer.html": {
+  "navs": 12,
+  "forms": 0,
+  "stats": 29,
+  "body": 195,
+  "title": "Healer's Hut"
+ },
+ "village.html": {
+  "navs": 32,
+  "forms": 1,
+  "stats": 29,
+  "body": 225,
+  "title": "Kinhaven Square"
+ }
+}

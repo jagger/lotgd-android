@@ -1,0 +1,675 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="description" content="A browser game using the Legend of the Green Dragon Engine">
+ <title>The Forest</title>
+ <link rel="canonical" href="/forest.php" /><link rel="shortcut icon" HREF="/images/favicon/favicon.ico" TYPE="image/x-icon"/><link rel="apple-touch-icon" sizes="180x180" href="/images/favicon/apple-touch-icon.png"><link rel="icon" type="image/png" sizes="32x32" href="/images/favicon/favicon-32x32.png"><link rel="icon" type="image/png" sizes="16x16" href="/images/favicon/favicon-16x16.png"><link rel="manifest" href="/images/favicon/site.webmanifest"><style>
+.pagination li a {
+  cursor: pointer;
+}
+</style><script type="text/javascript" src="https://cdn.jsdelivr.net/gh/jaxon-php/jaxon-js@5.2.5/dist/libs/chibi/chibi.js" charset="UTF-8"></script>
+<script type="text/javascript" src="https://cdn.jsdelivr.net/gh/jaxon-php/jaxon-js@5.2.5/dist/jaxon.core.js" charset="UTF-8"></script><script type="text/javascript" charset="UTF-8">
+jaxon.config.requestURI = '/async/process.php';
+jaxon.config.statusMessages = false;
+jaxon.config.waitCursor = true;
+jaxon.config.version = 'Jaxon 5.x';
+jaxon.config.defaultMode = 'asynchronous';
+jaxon.config.defaultMethod = 'POST';
+jaxon.config.responseType = 'JSON';
+
+jaxon.dom.ready(() => jaxon.processCustomAttrs());
+
+const jx = {
+  rc: (name, method, parameters, options = {}) => jaxon.request({ type: 'class', name, method }, { parameters, ...options}),
+  rf: (name, parameters, options = {}) => jaxon.request({ type: 'func', name }, { parameters, ...options}),
+  c0: 'Lotgd.Async.Handler.Bans',
+  c1: 'Lotgd.Async.Handler.Commentary',
+  c2: 'Lotgd.Async.Handler.Exception',
+  c3: 'Lotgd.Async.Handler.Mail',
+  c4: 'Lotgd.Async.Handler.TwoFactorAuthPasskey',
+};
+
+Lotgd = {
+  Async: {
+    Handler: {
+      Bans: {
+        affectedUsers: (...args) => jx.rc(jx.c0, 'affectedUsers', args),
+      },
+      Commentary: {
+        commentaryText: (...args) => jx.rc(jx.c1, 'commentaryText', args),
+        commentaryRefresh: (...args) => jx.rc(jx.c1, 'commentaryRefresh', args),
+        test: (...args) => jx.rc(jx.c1, 'test', args),
+        pollUpdates: (...args) => jx.rc(jx.c1, 'pollUpdates', args),
+      },
+      Exception: {
+        getMessage: (...args) => jx.rc(jx.c2, 'getMessage', args),
+        getCode: (...args) => jx.rc(jx.c2, 'getCode', args),
+        getFile: (...args) => jx.rc(jx.c2, 'getFile', args),
+        getLine: (...args) => jx.rc(jx.c2, 'getLine', args),
+        getTrace: (...args) => jx.rc(jx.c2, 'getTrace', args),
+        getPrevious: (...args) => jx.rc(jx.c2, 'getPrevious', args),
+        getTraceAsString: (...args) => jx.rc(jx.c2, 'getTraceAsString', args),
+      },
+      Mail: {
+        mailStatus: (...args) => jx.rc(jx.c3, 'mailStatus', args),
+      },
+      TwoFactorAuthPasskey: {
+        beginRegistration: (...args) => jx.rc(jx.c4, 'beginRegistration', args),
+        finishRegistration: (...args) => jx.rc(jx.c4, 'finishRegistration', args),
+        beginAuthentication: (...args) => jx.rc(jx.c4, 'beginAuthentication', args),
+        verifyAuthentication: (...args) => jx.rc(jx.c4, 'verifyAuthentication', args),
+      },
+    },
+  },
+};
+</script>
+<script>// ==UserScript==
+// @name         LotGD Jaxon Integration
+// @namespace    https://github.com/NB-Core/
+// @version      1.0
+// @description  Integrate Jaxon AJAX library with LotGD
+// @author       NB-Core
+// @match        *://yourlotgdwebsite.com/*
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    if (window.__lotgdAsyncInitialized) {
+        return;
+    }
+
+    window.__lotgdAsyncInitialized = true;
+
+    window.Lotgd = window.Lotgd || {};
+    Lotgd.Async = Lotgd.Async || {};
+    Lotgd.Async.Handler = Lotgd.Async.Handler || {};
+
+    if (typeof jaxon === 'undefined') {
+        return;
+    }
+
+    /**
+     * Resolve an absolute async endpoint URL for Jaxon transport.
+     *
+     * Passkey async requests must always hit /async/process.php. If Jaxon falls back to
+     * runmodule.php, forced-nav/page HTML can be returned instead of JSON, breaking callback
+     * processing and causing timeout-style failures in passkey setup/challenge operations.
+     *
+     * @returns {string}
+     */
+    const getAbsoluteRequestUri = function () {
+        return new URL('/async/process.php', window.location.origin).toString();
+    };
+
+    /**
+     * Enforce and lock Jaxon requestURI so page-local scripts cannot rewrite transport.
+     */
+    const enforceRequestUri = function () {
+        if (!window.jaxon || !jaxon.config) {
+            return;
+        }
+
+        const finalUri = getAbsoluteRequestUri();
+        const descriptor = Object.getOwnPropertyDescriptor(jaxon.config, 'requestURI');
+        if (descriptor && descriptor.configurable === false) {
+            const current = typeof jaxon.config.requestURI === 'string' ? jaxon.config.requestURI : '';
+            if (current !== finalUri) {
+                console.warn('[LotGD Async] requestURI lock mismatch detected:', current);
+            }
+            return;
+        }
+
+        try {
+            Object.defineProperty(jaxon.config, 'requestURI', {
+                configurable: false,
+                enumerable: true,
+                get: function () {
+                    return finalUri;
+                },
+                set: function () {
+                    return finalUri;
+                },
+            });
+        } catch (error) {
+            // If requestURI cannot be locked (legacy browser), keep writing the final URI.
+            jaxon.config.requestURI = finalUri;
+        }
+    };
+
+    enforceRequestUri();
+    jaxon.config.statusMessages = false;
+    jaxon.config.waitCursor = true;
+    jaxon.config.version = 'Jaxon 5.x';
+    jaxon.config.defaultMode = 'asynchronous';
+    jaxon.config.defaultMethod = 'POST';
+    jaxon.config.responseType = 'JSON';
+
+    jaxon.dialogs = jaxon.dialogs || {};
+
+    if (jaxon.command && jaxon.command.handler) {
+        jaxon.command.handler.register('rd', (command) => {
+            const { data: sUrl, delay: nDelay } = command;
+            if (nDelay <= 0) {
+                window.location = sUrl;
+                return true;
+            }
+            window.setTimeout(() => (window.location = sUrl), nDelay * 1000);
+            return true;
+        });
+    }
+
+    if (jaxon.dom && jaxon.dom.ready) {
+        jaxon.dom.ready(function () {
+            enforceRequestUri();
+
+
+            if (jaxon.command && jaxon.command.handler) {
+                jaxon.command.handler.register('jquery', (args) => jaxon.cmd.script.execute(args));
+
+                jaxon.command.handler.register('bags.set', (args) => {
+                    for (const bag in args.data) {
+                        jaxon.ajax.parameters.bags[bag] = args.data[bag];
+                    }
+                });
+            }
+        });
+    } else if (document.readyState === 'loading') {
+        document.addEventListener(
+            'DOMContentLoaded',
+            function () {
+                enforceRequestUri();
+
+            },
+            { once: true }
+        );
+    } else {
+        enforceRequestUri();
+
+    }
+})();
+</script><script>(function(){if(window.jaxon&&jaxon.config){jaxon.config.requestURI='/async/process.php';}})();</script><script>var lotgd_comment_section = "village";var lotgd_lastCommentId = 74;var lotgd_lastUnreadMailId = 231;var lotgd_lastUnreadMailCount = 0;var lotgd_poll_interval_ms = 10000;var lotgd_background_polling_enabled = true;var lotgd_timeout_delay_ms = 600000;var lotgd_clear_delay_ms = null;console.log('AJAX polling initialized:', {interval: lotgd_poll_interval_ms + 'ms', section: lotgd_comment_section});var lotgd_windowHasFocus = document.hasFocus();function lotgdUpdateWindowFocusState() { lotgd_windowHasFocus = document.visibilityState === 'visible' && document.hasFocus(); }window.addEventListener('focus', function () { lotgdUpdateWindowFocusState(); });window.addEventListener('blur', function () { lotgd_windowHasFocus = false; });document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') { lotgd_windowHasFocus = false; } else { lotgdUpdateWindowFocusState(); } });function lotgdShouldNotify() { lotgdUpdateWindowFocusState(); return !lotgd_windowHasFocus || document.visibilityState === 'hidden'; }
+// Notification functions (previously in ajax_polling.js)
+function lotgdShowNotification(title, message) {
+    if (!('Notification' in window)) {
+        return;
+    }
+    if (Notification.permission === 'granted') {
+        new Notification(title, {body: message, icon: '/images/favicon/favicon-32x32.png'});
+    } else if (Notification.permission !== 'denied') {
+        Notification.requestPermission().then(function (permission) {
+            if (permission === 'granted') {
+                new Notification(title, {body: message, icon: '/images/favicon/favicon-32x32.png'});
+            }
+        });
+    }
+}
+
+function lotgdMailNotify(lastId, count) {
+    var baselineId = lotgd_lastUnreadMailId;
+    var baselineCount = lotgd_lastUnreadMailCount;
+
+    if ((lastId > baselineId || count > baselineCount) && lotgdShouldNotify()) {
+        var msg = count === 1 ? 'You have 1 unread message' :
+            'You have ' + count + ' unread messages';
+        lotgdShowNotification('Unread game messages', msg);
+    }
+    lotgd_lastUnreadMailId = lastId;
+    lotgd_lastUnreadMailCount = count;
+}
+
+function lotgdCommentNotify(count) {
+    if (count > 0 && lotgdShouldNotify()) {
+        var msg = count === 1 ? 'A new comment was posted' :
+            count + ' new comments were posted';
+        lotgdShowNotification('Unread comments', msg);
+    }
+}
+
+// AJAX polling implementation
+function getJaxonHandlers() {
+    if (typeof Lotgd !== 'undefined'
+        && Lotgd.Async && Lotgd.Async.Handler) {
+        return Lotgd.Async.Handler;
+    }
+
+    if (typeof JaxonLotgd !== 'undefined'
+        && JaxonLotgd.Async && JaxonLotgd.Async.Handler) {
+        return JaxonLotgd.Async.Handler;
+    }
+
+    return null;
+}
+
+function pausePollingOnParseError(error) {
+    var pollingRoot = window.top || window;
+    pollingRoot.__lotgdPollingPaused = true;
+    if (typeof pollingRoot.__lotgdPollingIntervalId !== 'undefined' && pollingRoot.__lotgdPollingIntervalId !== null) {
+        clearInterval(pollingRoot.__lotgdPollingIntervalId);
+        pollingRoot.__lotgdPollingIntervalId = null;
+    }
+    var message = error && error.message ? String(error.message) : 'Unknown JSON parse failure';
+    console.error('AJAX: Polling paused after JSON parse failure:', message);
+}
+
+function pollForUpdates() {
+    var pollingRoot = window.top || window;
+    if (pollingRoot.__lotgdPollingPaused) {
+        return;
+    }
+
+    var handlers = getJaxonHandlers();
+    if (handlers && handlers.Commentary && typeof handlers.Commentary.pollUpdates === 'function') {
+        try {
+            var section = (typeof lotgd_comment_section === 'string' && lotgd_comment_section.trim() !== '')
+                ? lotgd_comment_section
+                : 'village';
+            var response = handlers.Commentary.pollUpdates(
+                section,
+                lotgd_lastCommentId || 0
+            );
+            if (response && typeof response.then === 'function') {
+                response.catch(function(error) {
+                    var message = error && error.message ? String(error.message) : '';
+                    if (message.toLowerCase().indexOf('json') !== -1 || message.toLowerCase().indexOf('parse') !== -1) {
+                        pausePollingOnParseError(error);
+                        return;
+                    }
+
+                    console.error('AJAX: pollUpdates rejected:', error);
+                });
+            }
+        } catch (error) {
+            var message = error && error.message ? String(error.message) : '';
+            if (message.toLowerCase().indexOf('json') !== -1 || message.toLowerCase().indexOf('parse') !== -1) {
+                pausePollingOnParseError(error);
+                return;
+            }
+
+            console.error('AJAX: pollUpdates threw:', error);
+            return;
+        }
+        return;
+    }
+
+    console.error('AJAX: pollUpdates unavailable in Jaxon client namespace');
+}
+
+// Start polling system
+function startAjaxPolling() {
+    if (!lotgd_background_polling_enabled) {
+        return;
+    }
+
+    var pollingRoot = window.top || window;
+    if (pollingRoot.__lotgdPollingInitialized) {
+        return;
+    }
+    pollingRoot.__lotgdPollingInitialized = true;
+    pollingRoot.__lotgdPollingPaused = false;
+    console.log('AJAX: Starting polling every ' + (lotgd_poll_interval_ms / 1000) + ' seconds');
+    
+    // Regular polling: keep the interval handle on the shared root so parse-failure
+    // handling can cancel future ticks deterministically.
+    pollingRoot.__lotgdPollingIntervalId = setInterval(pollForUpdates, lotgd_poll_interval_ms);
+}
+
+// Initialize after page load only once to avoid duplicate timeout registration.
+(function schedulePollingBootstrapOnce() {
+    var pollingRoot = window.top || window;
+    if (pollingRoot.__lotgdPollingBootstrapScheduled) {
+        return;
+    }
+
+    pollingRoot.__lotgdPollingBootstrapScheduled = true;
+    setTimeout(function() {
+        // 2FA setup/challenge pages intentionally skip the global commentary/mail polling loop
+        // to keep the challenge UX stable and avoid Jaxon parse errors from unrelated background calls.
+        if (!lotgd_background_polling_enabled) {
+            return;
+        }
+
+        if (!pollingRoot.__lotgdPollingInitialized
+            && typeof lotgd_poll_interval_ms !== 'undefined'
+            && lotgd_poll_interval_ms > 0) {
+            startAjaxPolling();
+        }
+    }, 1000);
+})();
+
+// Disable old polling system
+window.set_poll_ajax = function() {};
+window.clear_ajax = function() {};
+window.initializePolling = function() {};
+</script><div id='notify'></div><script src="/assets/vendor/jquery/jquery.min.js?v=1788488776"></script>
+
+ <link href="templates/common/colors.css" rel="stylesheet" type="text/css">
+ <link href='templates/jade.css' rel='stylesheet' type='text/css'>
+ <script type='text/javascript' charset='UTF-8'>
+document.addEventListener('keypress', event => {
+    const char = String.fromCharCode(event.charCode || event.keyCode).toUpperCase();
+    const target = event.target;
+    const isInput = ['INPUT', 'TEXTAREA'].includes(target.nodeName);
+    if (isInput || event.altKey || event.ctrlKey || event.metaKey) return;
+
+    const quickLinks = {
+        'V': () => { window.location='village.php?c=19-041513' },
+        'H': () => { window.location='healer.php?c=19-041513' },
+        'L': () => { window.location='forest.php?op=search&c=19-041513' },
+        'S': () => { window.location='forest.php?op=search&type=slum&c=19-041513' },
+        'T': () => { window.location='forest.php?op=search&type=thrill&c=19-041513' },
+        'D': () => { window.location='runmodule.php?module=darkhorse&op=enter&c=19-041514' }
+    };
+
+    if (quickLinks[char]) {
+        quickLinks[char]();
+        event.preventDefault();
+    }
+});
+</script>
+
+</head>
+<body bgcolor='#003800' text="#CCCCCC" class='template-jade'>
+<table border='0' cellpadding='0' cellspacing='0' width='100%'>
+ <tr>
+  <td>
+   <table border='0' cellpadding='0' cellspacing='0' width='100%'>
+	<tr>
+	 <td nowrap valign='top'>
+	  <table border='0' cellpadding='0' cellspacing='0'>
+	   <tr>
+		<td><img name='tlc' src='templates/jade/tlc.gif' width='10' height='15' border='0' alt=''></td>
+		<td background='templates/jade/tm.gif'><img name='tm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td><img name='trc' src='templates/jade/trc.gif' width='10' height='15' border='0' alt=''></td>
+	   </tr>
+	   <tr>
+		<td background='templates/jade/tlt.gif'><img name='tlt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td valign='top' bgcolor='#003800' nowrap><span class='pagetitle'>&#149; The Forest</span></td>
+		<td background='templates/jade/trt.gif'><img name='trt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+	   </tr>
+	   <tr>
+		<td><img name='blc' src='templates/jade/blc.gif' width='10' height='12' border='0' alt=''></td>
+		<td background='templates/jade/btm.gif'><img name='btm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td><img name='brc' src='templates/jade/brc.gif' width='10' height='12' border='0' alt=''></td>
+	   </tr>
+	  </table>
+	 </td>
+	 <td align='right' valign="top"><img src='templates/jade/logo.jpg' alt='Logo'></td>
+	</tr>
+	<tr>
+		<td valign='top' colspan='2'>
+			<div style="float: left;"></div>
+			<div align="right"><a href='motd.php' target='_blank' onClick="window.open('motd.php','motdphp','scrollbars=yes,resizable=yes,width=550,height=330').focus();return false;" class='motd'><b>MoTD</b></a> | <div id='maillink'><a href='mail.php' target='_blank' onClick="window.open('mail.php','mailphp','scrollbars=yes,resizable=yes,width=550,height=330').focus();return false;" class='motd'>Ye Olde Mail: 0 new, 1 old</a></div><script>var lotgd_comment_section = "village";var lotgd_lastCommentId = 74;var lotgd_poll_interval_ms = 10000;var lotgd_timeout_delay_ms = 600000;var lotgd_clear_delay_ms = 901000;</script><div id='notify'></div> | <a href='petition.php' onClick="window.open('petition.php','petitionphp','scrollbars=yes,resizable=yes,width=550,height=330').focus();return false;" target='_blank' align='right' class='motd'>Petition for Help</a><br><br></div>
+		</td>
+	</tr>
+   </table>
+  </td>
+ </tr>
+ <tr>
+  <td>
+   <table border='0' cellpadding='4' cellspacing='0' width='100%'>
+	<tr>
+	 <td valign='top' width="182">
+	  <table border='0' cellpadding='0' cellspacing='0'>
+	   <tr>
+		<td><img name='tlc' src='templates/jade/tlc.gif' width='10' height='15' border='0' alt=''></td>
+		<td width='100%' background='templates/jade/tm.gif'><img name='tm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td><img name='trc' src='templates/jade/trc.gif' width='10' height='15' border='0' alt=''></td>
+	   </tr>
+	   <tr>
+		<td background='templates/jade/tlt.gif'><img name='tlt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td valign='top' bgcolor='#003800' class='nav'><div style='position: relative; top: -15;' align='center'></div><div align="center">
+<span class="navhead">&#151;Navigation&#151;</span><br clear='all'>
+ <!-- accesskey attribute provides keyboard shortcuts for screen-reader users -->
+<a href="village.php?c=19-041513" accesskey="V" class='nav' >(<span class='navhi'>V</span>) Return to Kinhaven</a><br clear='all'>
+
+
+<span class="navhead">&#151;Heal&#151;</span><br clear='all'>
+ <!-- accesskey attribute provides keyboard shortcuts for screen-reader users -->
+<a href="healer.php?c=19-041513" accesskey="H" class='nav' ><span class='navhi'>H</span>ealer's Hut</a><br clear='all'>
+
+
+<span class="navhead">&#151;Fight&#151;</span><br clear='all'>
+ <!-- accesskey attribute provides keyboard shortcuts for screen-reader users -->
+<a href="forest.php?op=search&c=19-041513" accesskey="L" class='nav' ><span class='navhi'>L</span>ook for Something to Kill</a><br clear='all'>
+ <!-- accesskey attribute provides keyboard shortcuts for screen-reader users -->
+<a href="forest.php?op=search&type=slum&c=19-041513" accesskey="S" class='nav' >Go <span class='navhi'>S</span>lumming</a><br clear='all'>
+ <!-- accesskey attribute provides keyboard shortcuts for screen-reader users -->
+<a href="forest.php?op=search&type=thrill&c=19-041513" accesskey="T" class='nav' >Go <span class='navhi'>T</span>hrillseeking</a><br clear='all'>
+
+
+<span class="navhead">&#151;Other&#151;</span><br clear='all'>
+ <!-- accesskey attribute provides keyboard shortcuts for screen-reader users -->
+<a href="runmodule.php?module=darkhorse&op=enter&c=19-041514" accesskey="D" class='nav' >Take your Stallion to <span class='navhi'>D</span>ark Horse Tavern</a><br clear='all'>
+
+</div></td>
+		<td background='templates/jade/trt.gif'><img name='trt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+	   </tr>
+	   <tr>
+		<td><img name='blc' src='templates/jade/blc.gif' width='10' height='12' border='0' alt=''></td>
+		<td background='templates/jade/btm.gif'><img name='btm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td><img name='brc' src='templates/jade/brc.gif' width='10' height='12' border='0' alt=''></td>
+	   </tr>
+	  </table>
+	 </td>
+	 <td valign='top' width="100%">
+	  <table border='0' cellpadding='0' cellspacing='0' width='100%' height='100%'>
+	   <tr>
+		<td><img name='tlc' src='templates/jade/tlc.gif' width='10' height='15' border='0' alt=''></td>
+		<td width='100%' background='templates/jade/tm.gif'><img name='tm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td><img name='trc' src='templates/jade/trc.gif' width='10' height='15' border='0' alt=''></td>
+	   </tr>
+	   <tr height='100%'>
+		<td background='templates/jade/tlt.gif'><img name='tlt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td valign='top' bgcolor='#003800' class='headrow'>
+		 <table width='100%' border='0' cellspacing='0' cellpadding='0'>
+		  <tr>
+		   <td valign=top align=left width='100%'><div style="float: right"></div>
+<!--
+AllowAnonymous: False
+Override Forced Nav: False
+-->
+<div align='center'><span class='colDkWhite'><b>The Forest</b></span></div>
+The Forest, home to evil creatures and evildoers of all sorts.<br>
+<br>
+
+The thick foliage of the forest restricts your view to only a few yards in most places.
+The paths would be imperceptible except for your trained eye.
+You move as silently as a soft breeze across the thick moss covering the ground, wary to avoid stepping on a twig or any of the numerous pieces of bleached bone that populate the forest floor, lest you betray your presence to one of the vile beasts that wander the forest.<br>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<button onclick="this.nextElementSibling.classList.toggle('hidden');">Show Debug Output</button><div class='debug'>settings.php: PHP Warning: "Custom asynchronous settings file missing; using defaults." in /var/www/html/async/common/settings.php at 38.</div>
+
+
+
+
+
+		   </td>
+		   <td valign=top width='120'>
+			<table width="120" border='0' cellpadding='0' cellspacing='0'>
+			 <tr>
+			  <td><img name='tlc' src='templates/jade/tlc.gif' width='10' height='15' border='0' alt=''></td>
+			  <td width='100%' background='templates/jade/tm.gif'><img name='tm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+			  <td><img name='trc' src='templates/jade/trc.gif' width='10' height='15' border='0' alt=''></td>
+			 </tr> 
+			 <tr>
+			  <td background='templates/jade/tlt.gif'><img name='tlt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+			  <td valign='top' bgcolor='#003800'class='nav' align='left' nowrap>
+<table cellpadding='2' cellspacing='0' class='charinfo' width='150'>
+
+<tr><td class='charhead' colspan='2'><b>Character Info</b></td></tr>
+
+<tr><td class='charinfo'><b></span><span class='colLtWhite'>Name</span></b></td><td class='charinfo'><span class='colLtYellow'>Squire Nobody</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Level</span></b></td><td class='charinfo'><span class='colLtYellow'><b>11</b></span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Hitpoints</span></b></td><td class='charinfo'><span class='colLtYellow'></span><span class='colLtGreen'>122</span>/<span class='colLtWhite'>122</span><br /><table style='border: solid 1px #000000' bgcolor='#777777' cellpadding='0' cellspacing='0' width='70' height='5'><tr><td width='100%' bgcolor='#00ff00'></td><td width='0%'></td></tr></table></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Experience</span></b></td><td class='charinfo'><span class='colLtYellow'>18,180<br /><table style='border: solid 1px #000000;' bgcolor='red'  cellpadding='0' cellspacing='0' width='70' height='5'><tr><td width='63%' bgcolor='white'></td><td width='37%'></td></tr></table></span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Strength</span></b></td><td class='charinfo'><span class='colLtYellow'>10</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Dexterity</span></b></td><td class='charinfo'><span class='colLtYellow'>12</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Intelligence</span></b></td><td class='charinfo'><span class='colLtYellow'>10</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Constitution</span></b></td><td class='charinfo'><span class='colLtYellow'>10</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Wisdom</span></b></td><td class='charinfo'><span class='colLtYellow'>10</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Attack</span></b></td><td class='charinfo'><span class='colLtYellow'>27.4</span><span class='colLtGreen'>+5.5</span><span class='colLtRed'><span title='3.3 STR + 3.7 SPD + 1.7 WIS+ 1.7 INT + 15 Weapon + 10 Train + -8 MISC '>(?)</span></span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Defense</span></b></td><td class='charinfo'><span class='colLtYellow'>22.4</span><span class='colLtRed'><span title='2.5 WIS + 3.8 CON + 4.1 SPD + 10 Armor + 10 Train + -8 MISC '>(?)</span></span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Speed</span></b></td><td class='charinfo'><span class='colLtYellow'>11</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Race</span></b></td><td class='charinfo'><span class='colLtYellow'>Dwarf</span></td></tr>
+
+<tr><td class='charhead' colspan='2'><b>Personal Info</b></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Turns</span></b></td><td class='charinfo'><span class='colLtYellow'>14</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>PvP</span></b></td><td class='charinfo'><span class='colLtYellow'>3</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Spirits</span></b></td><td class='charinfo'><span class='colLtYellow'><b>High</b></span></td></tr>
+
+<tr><td class='charhead' colspan='2'><b>Currency</b></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Gold</span></b></td><td class='charinfo'><span class='colLtYellow'>57</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Bankgold</span></b></td><td class='charinfo'><span class='colLtYellow'>2,981</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Gems</span></b></td><td class='charinfo'><span class='colLtYellow'>2</span></td></tr>
+
+<tr><td class='charhead' colspan='2'><b>Equipment Info</b></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Weapon</span></b></td><td class='charinfo'><span class='colLtYellow'>Adept's Sword</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Armor</span></b></td><td class='charinfo'><span class='colLtYellow'>Woodsman's Helm</span></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Creature</span></b></td><td class='charinfo'><span class='colLtYellow'>Revenge of Artax </span><span class='colLtWhite'>the Stallion</span></td></tr>
+
+<tr><td class='charhead' colspan='2'><b>Vital Info</b></td></tr>
+
+<tr><td class='charinfo'><b><span class='colLtWhite'>Race</span></b></td><td class='charinfo'><span class='colLtYellow'>Dwarf</span></td></tr>
+
+<tr><td class='charhead' colspan='2'><b>Buffs:</b></td></tr><tr><td class='charinfo' colspan='2'><span class='colLtCyan'></span><span class='colLtWhite'>Stallion Attack </span><span class='colDkWhite'>(60 rounds left)<br>
+</td></tr>
+
+</table>
+ <p>&nbsp;</p> <table align="center"><tr><td><form action="https://www.paypal.com/cgi-bin/webscr" method="post" target="_blank" onsubmit="return confirm('You are donating to the author of Lotgd. Donation points can not be credited unless you petition. Press Ok to make a donation, or press Cancel.');"><input type='hidden' name='cmd' value='_xclick'><input type='hidden' name='business' value='logd@mightye.org'><input type='hidden' name='item_name' value='Legend of the Green Dragon Author Donation from Squire Nobody'><input type='hidden' name='item_number' value='Nobody:lotgd.exampleforest.php?c=18-041506'><input type='hidden' name='no_shipping' value='1'><input type='hidden' name='notify_url' value='http://lotgd.net/payment.php'><input type='hidden' name='cn' value='Your Character Name'><input type='hidden' name='cs' value='1'><input type='hidden' name='currency_code' value='USD'><input type='hidden' name='tax' value='0'><input type='image' src='images/paypal1.gif' border='0' name='submit' alt='Donate to Eric Stevens'></form></td></tr></table></td>
+			  <td background='templates/jade/trt.gif'><img name='trt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+			 </tr>
+			 <tr>
+			  <td><img name='blc' src='templates/jade/blc.gif' width='10' height='12' border='0' alt=''></td>
+			  <td background='templates/jade/btm.gif'><img name='btm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+			  <td><img name='brc' src='templates/jade/brc.gif' width='10' height='12' border='0' alt=''></td>
+			 </tr>
+			</table>
+		   </td>
+		  </tr>
+		 </table>
+		</td>
+		<td background='templates/jade/trt.gif'><img name='trt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+	   </tr>
+	   <tr>
+		<td><img name='blc' src='templates/jade/blc.gif' width='10' height='12' border='0' alt=''></td>
+		<td background='templates/jade/btm.gif'><img name='btm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+		<td><img name='brc' src='templates/jade/brc.gif' width='10' height='12' border='0' alt=''></td>
+	   </tr>
+	  </table>
+	 </td>
+	</tr>
+   </table>
+  </td>
+ </tr>
+ <tr>
+  <td>
+   <table border='0' cellpadding='0' cellspacing='0' width='100%'>
+	<tr>
+	 <td><img name='tlc' src='templates/jade/tlc.gif' width='10' height='15' border='0' alt=''></td>
+	 <td width='100%' background='templates/jade/tm.gif'><img name='tm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+	 <td><img name='trc' src='templates/jade/trc.gif' width='10' height='15' border='0' alt=''></td>
+	</tr>
+	<tr>
+	 <td background='templates/jade/tlt.gif'><img name='tlt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+	 <td valign='top' bgcolor='#003800'>
+	  <table width='100%'>
+	   <tr>
+		<td valign='top'> 
+<!-- Creative Commons License -->
+<a rel='license' href='http://creativecommons.org/licenses/by-nc-sa/2.0/' target='_blank'><img clear='right' align='left' alt='Creative Commons License' border='0' src='images/somerights20.gif' /></a>
+This work is licensed under a <a rel='license' href='http://creativecommons.org/licenses/by-nc-sa/2.0/' target='_blank'>Creative Commons License</a>.<br />
+<!-- /Creative Commons License -->
+<!--
+  <rdf:RDF xmlns='http://web.resource.org/cc/' xmlns:dc='http://purl.org/dc/elements/1.1/' xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
+ <Work rdf:about=''>
+     <dc:type rdf:resource='http://purl.org/dc/dcmitype/Interactive' />
+    <license rdf:resource='http://creativecommons.org/licenses/by-nc-sa/2.0/' />
+    </Work>
+   <License rdf:about='http://creativecommons.org/licenses/by-nc-sa/2.0/'>
+     <permits rdf:resource='http://web.resource.org/cc/Reproduction' />
+    <permits rdf:resource='http://web.resource.org/cc/Distribution' />
+    <requires rdf:resource='http://web.resource.org/cc/Notice' />
+     <requires rdf:resource='http://web.resource.org/cc/Attribution' />
+    <prohibits rdf:resource='http://web.resource.org/cc/CommercialUse' />
+     <permits rdf:resource='http://web.resource.org/cc/DerivativeWorks' />
+     <requires rdf:resource='http://web.resource.org/cc/ShareAlike' />
+   </License>
+  </rdf:RDF>
+-->
+Game Design and Code: Copyright &copy; 2002-2005, Eric Stevens & JT Traub, &copy; 2006-2007, Dragonprime Development Team <span class='colDkRed'> &copy 2007-? Oliver Brendel remodelling and enhancing</span><br />Design: Jade Template &copy; Josh Canning 2004 of <a href='http://hfs.cjb.net/' target='_blank'>HFS</a></td>
+		<td valign='top' align='right'><a href='source.php?url=forest.php' onclick="window.open('source.php?url=forest.php','sourcephpurlforestphp','scrollbars=yes,resizable=yes,width=550,height=330').focus();return false;" target='_blank'>View PHP Source</a><br />Version: 2.0.6 +nb Edition<br />(Page gen: 1.291s / 7 queries (0.062s), Ave: 0.088s - 1578.605/17877)</td>
+	   </tr>
+	  </table>
+	 </td>
+	 <td background='templates/jade/trt.gif'><img name='trt' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+	</tr>
+	<tr>
+	 <td><img name='blc' src='templates/jade/blc.gif' width='10' height='12' border='0' alt=''></td>
+	 <td background='templates/jade/btm.gif'><img name='btm' src='templates/jade/spacer.gif' width='1' height='1' border='0' alt=''></td>
+	 <td><img name='brc' src='templates/jade/brc.gif' width='10' height='12' border='0' alt=''></td>
+	</tr>
+   </table>
+  </td>
+ </tr>
+</table>
+</body>
+</html>

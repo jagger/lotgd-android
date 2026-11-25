@@ -1,0 +1,63 @@
+package cc.jagger.lotgd
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class GameViewModel(app: Application) : AndroidViewModel(app) {
+    val store = Store(app)
+    private var client = Client(store.server)
+
+    var page by mutableStateOf<Page?>(null); private set
+    var busy by mutableStateOf(false); private set
+    var error by mutableStateOf<String?>(null); private set
+    var characters by mutableStateOf(store.characters()); private set
+    var server by mutableStateOf(store.server); private set
+
+    val loggedIn get() = client.loggedIn
+
+    private fun run(block: () -> Page) {
+        if (busy) return
+        busy = true; error = null
+        viewModelScope.launch {
+            try { page = withContext(Dispatchers.IO) { block() } }
+            catch (e: Exception) { error = e.message ?: e.javaClass.simpleName }
+            finally { busy = false }
+        }
+    }
+
+    fun changeServer(url: String) {
+        store.server = url; server = store.server
+        client = Client(url); page = null
+    }
+
+    fun login(name: String, password: String, remember: Boolean) = run {
+        val p = client.login(name, password)
+        if (client.loggedIn) {
+            if (remember) store.save(name, password) else store.lastUser = name
+            characters = store.characters()
+        } else throw LotgdException("Login failed. Check the character name and password.")
+        p
+    }
+
+    fun loginSaved(name: String) {
+        val pw = store.password(name)
+        if (pw == null) error = "No saved password for $name" else login(name, pw, remember = true)
+    }
+
+    fun forget(name: String) { store.forget(name); characters = store.characters() }
+    fun nav(n: Nav) = run { client.go(n.href) }
+    fun submit(f: Form, values: Map<String, List<String>>, b: Button?) = run { client.submit(f, values, b) }
+    fun mail() = run { client.mail() }
+    fun refresh() = run { client.page?.let { client.go(it.url) } ?: client.home() }
+    fun logout() {
+        client = Client(store.server); page = null; error = null
+    }
+    fun dismissError() { error = null }
+}
