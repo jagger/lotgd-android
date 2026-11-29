@@ -13,6 +13,7 @@ data class Seg(
     val italic: Boolean = false,
     val underline: Boolean = false,
     val dim: Boolean = false,
+    val link: Int? = null, // index into Page.navs: tapping this text follows that link
 )
 
 data class Nav(val section: String, val key: String, val label: String, val href: String, val inline: Boolean = false)
@@ -121,7 +122,7 @@ private class Renderer(val navs: MutableList<Nav>?) {
             val label = clean(el.text())
             if (label.isNotEmpty()) {
                 navs += Nav("", "", label, el.attr("href").trim(), inline = true)
-                add("[#${navs.size}] ", Seg("", 0x66D9E8))
+                st = st.copy(link = navs.size - 1, color = 0x66D9E8, underline = true)
             }
         }
         if (name == "div" && bar(el)) return
@@ -129,11 +130,12 @@ private class Renderer(val navs: MutableList<Nav>?) {
             "form" -> { newline(); render(el, st); newline(); return }
             "input" -> {
                 val kind = el.attr("type").ifEmpty { "text" }.lowercase()
+                if (navs != null) return
                 if (kind in BUTTON_TYPES) add("<${el.attr("value").ifEmpty { el.attr("alt").ifEmpty { kind } }}> ", Seg("", 0x6C757D))
                 else if (kind != "hidden") add("[${el.attr("name").ifEmpty { "?" }}] ", Seg("", 0x6C757D))
                 return
             }
-            "select", "textarea" -> { add("[${el.attr("name").ifEmpty { "?" }}] ", Seg("", 0x6C757D)); return }
+            "select", "textarea" -> { if (navs != null) return; add("[${el.attr("name").ifEmpty { "?" }}] ", Seg("", 0x6C757D)); return }
             "td", "th" -> { render(el, st); if (!endsWithBreak()) add("  ", Seg("")); return }
         }
         val block = name in BLOCK

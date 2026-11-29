@@ -17,7 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -109,13 +112,8 @@ fun GameScreen(vm: GameViewModel, page: Page) {
         Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (statsOpen) StatsPanel(page)
             if (page.title.isNotBlank()) Text(page.title, fontWeight = FontWeight.SemiBold, color = Accent, fontSize = 13.sp)
-            Text(annotated(page.body), fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
+            Text(annotated(page.body) { i -> page.navs.getOrNull(i)?.let { n -> { if (!vm.busy) vm.nav(n) } } }, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
             page.forms.forEachIndexed { i, f -> FormView(vm, f, key = "${page.url}#$i") }
-            val inline = page.navs.filter { it.inline }
-            if (inline.isNotEmpty()) {
-                Text("Links on this page", color = Muted, fontSize = 13.sp)
-                inline.forEachIndexed { i, n -> NavButton(n.label, "#${page.navs.indexOf(n) + 1}", vm.busy) { vm.nav(n) } }
-            }
             val sections = page.navs.filter { !it.inline }.groupBy { it.section }
             sections.forEach { (section, items) ->
                 if (section.isNotBlank()) Text(section, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
@@ -220,19 +218,21 @@ private fun FormView(vm: GameViewModel, form: Form, key: String) {
     }
 }
 
-private fun annotated(segs: List<Seg>): AnnotatedString = buildAnnotatedString {
+private fun annotated(segs: List<Seg>, onLink: (Int) -> (() -> Unit)?): AnnotatedString = buildAnnotatedString {
     for (s in segs) {
         val color = when {
             s.dim -> Muted
             s.color != null -> Color(0xFF000000 or s.color)
             else -> Color.Unspecified
         }
-        pushStyle(SpanStyle(
+        val style = SpanStyle(
             color = color,
             fontWeight = if (s.bold) FontWeight.Bold else null,
             fontStyle = if (s.italic) FontStyle.Italic else null,
             textDecoration = if (s.underline) TextDecoration.Underline else null,
-        ))
-        append(s.text); pop()
+        )
+        val act = s.link?.let(onLink)
+        if (act != null) withLink(LinkAnnotation.Clickable("nav${s.link}", TextLinkStyles(style)) { act() }) { append(s.text) }
+        else { pushStyle(style); append(s.text); pop() }
     }
 }
