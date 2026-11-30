@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -55,6 +56,13 @@ fun App(vm: GameViewModel) {
     val page = vm.page
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         if (page == null) LoginScreen(vm) else GameScreen(vm, page)
+        vm.farmResult?.let { msg ->
+            AlertDialog(
+                onDismissRequest = vm::dismissFarmResult,
+                confirmButton = { TextButton(onClick = vm::dismissFarmResult) { Text("OK") } },
+                title = { Text("Farm finished") }, text = { Text(msg, fontFamily = FontFamily.Monospace, fontSize = 13.sp) },
+            )
+        }
         vm.error?.let { msg ->
             AlertDialog(
                 onDismissRequest = vm::dismissError,
@@ -114,6 +122,7 @@ fun GameScreen(vm: GameViewModel, page: Page) {
             if (statsOpen) StatsPanel(page)
             if (page.title.isNotBlank()) Text(page.title, fontWeight = FontWeight.SemiBold, color = Accent, fontSize = 13.sp)
             Text(annotated(page.body) { i -> page.navs.getOrNull(i)?.let { n -> { if (!vm.busy) vm.nav(n) } } }, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
+            FarmCard(vm, page)
             page.forms.forEachIndexed { i, f -> FormView(vm, f, key = "${page.url}#$i") }
             val sections = page.navs.filter { !it.inline }.groupBy { it.section }
             sections.forEach { (section, items) ->
@@ -235,5 +244,36 @@ private fun annotated(segs: List<Seg>, onLink: (Int) -> (() -> Unit)?): Annotate
         val act = s.link?.let(onLink)
         if (act != null) withLink(LinkAnnotation.Clickable("nav${s.link}", TextLinkStyles(style)) { act() }) { append(s.text) }
         else { pushStyle(style); append(s.text); pop() }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FarmCard(vm: GameViewModel, page: Page) {
+    val run = vm.farming
+    if (run == null && farmAction(page, "decline") !is FarmStep.Forest) return
+    var kills by rememberSaveable { mutableStateOf("20") }
+    var mode by rememberSaveable { mutableStateOf("look") }
+    var fairy by rememberSaveable { mutableStateOf("auto") }
+    Column(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (run != null) {
+            Text("Farming… kills ${run.kills} · heals ${run.heals} · fairies ${run.fairies} · requests ${run.requests}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+            Button(onClick = vm::stopFarm, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Stop after this request") }
+            return@Column
+        }
+        Text("Farm the forest", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(kills, { kills = it.filter(Char::isDigit).take(3) }, label = { Text("Fights to win") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+        Text("Search", color = Muted, fontSize = 12.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("look" to "Look", "thrill" to "Thrillseek", "mix" to "Mix").forEach { (v, l) -> FilterChip(mode == v, { mode = v }, { Text(l) }) }
+        }
+        Text("Gem fairy", color = Muted, fontSize = 12.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("decline" to "Decline", "accept" to "Accept", "auto" to "Accept above 1 gem").forEach { (v, l) -> FilterChip(fairy == v, { fairy = v }, { Text(l) }) }
+        }
+        Text("Heals below 60% HP, banks gold over 300 (keeps 150), never runs, shops or attacks players.", color = Muted, fontSize = 12.sp)
+        Button(onClick = { vm.farm(FarmOpts(kills = kills.toIntOrNull() ?: 20, mode = mode, fairy = fairy)) },
+            enabled = !vm.busy && kills.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Start farming") }
     }
 }

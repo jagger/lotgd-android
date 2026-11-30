@@ -1,0 +1,195 @@
+package cc.jagger.lotgd
+
+/** Port of lotgd_farm from lotgdcli's MCP server: the forest-fight loop. */
+
+data class FarmOpts(
+    val kills: Int = 20,
+    val mode: String = "look",      // look | thrill | mix
+    val fairy: String = "auto",     // decline | accept | auto
+    val healBelowPct: Int = 60,
+    val maxRequests: Int = 300,
+    val keepGems: Int = 1,
+    val bankOver: Int = 300,        // 0 turns banking off
+    val bankKeep: Int = 150,
+)
+
+data class FarmProgress(
+    val kills: Int = 0, val fairies: Int = 0, val heals: Int = 0, val thrills: Int = 0,
+    val requests: Int = 0, val banked: Int = 0,
+    val stop: String? = null,       // null while running
+    val summary: String = "",
+)
+
+data class Status(val hp: Int?, val maxHp: Int?, val gold: Int?, val gems: Int?, val xp: Int?, val turns: Int?)
+
+internal fun farmNum(text: String?): Int? =
+    Regex("-?\\d[\\d,]*").find(text ?: "")?.value?.replace(",", "")?.toIntOrNull()
+
+fun statusOf(p: Page): Status {
+    val st = HashMap<String, String>()
+    p.stats.forEach { st.putIfAbsent(it.label, it.value) }
+    val hp = Regex("\\s*(\\d[\\d,]*)\\s*/\\s*(\\d[\\d,]*)").find(st["Hitpoints"] ?: "")
+    return Status(
+        hp?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull(),
+        hp?.groupValues?.get(2)?.replace(",", "")?.toIntOrNull(),
+        farmNum(st["Gold"]), farmNum(st["Gems"]), farmNum(st["Experience"]), farmNum(st["Turns"]),
+    )
+}
+
+private fun navBy(p: Page, pattern: String): Nav? {
+    val re = Regex(pattern, RegexOption.IGNORE_CASE)
+    return p.navs.firstOrNull { re.containsMatchIn(it.href) }
+}
+
+private fun label(n: Nav) = n.label.replace(Regex("^\\(.\\)\\s*"), "").trim()
+
+sealed interface FarmStep {
+    data class Fairy(val nav: Nav) : FarmStep
+    data class Fight(val nav: Nav) : FarmStep
+    data class Forest(val look: Nav, val thrill: Nav) : FarmStep
+    data object Unknown : FarmStep
+}
+
+/** What the loop should do on this page. Only forest actions are ever chosen: no PvP, chat, mail or shopping. */
+fun farmAction(p: Page, fairy: String): FarmStep {
+    val labels = LinkedHashMap<String, Nav>()
+    p.navs.forEach { labels.putIfAbsent(label(it).lowercase(), it) }
+    labels[if (fairy == "accept") "give her a gem" else "don't give her a gem"]?.let { return FarmStep.Fairy(it) }
+    val fight = labels["fight"]
+    if (fight != null && "run" in labels) return FarmStep.Fight(fight)
+    val look = labels.entries.firstOrNull { it.key.startsWith("look for something to kill") }?.value
+    val thrill = labels.entries.firstOrNull { "thrillseeking" in it.key }?.value
+    if (look != null && thrill != null) return FarmStep.Forest(look, thrill)
+    return FarmStep.Unknown
+}
+
+class Farm(
+    private val client: Client,
+    private val opts: FarmOpts,
+    private val cancelled: () -> Boolean,
+    private val onProgress: (FarmProgress, Page) -> Unit,
+) {
+    private var last = 0L
+    private var requests = 0
+    private var won = 0; private var fairies = 0; private var accepted = 0
+    private var heals = 0; private var thrills = 0; private var banked = 0
+
+    private val page get() = client.page!!
+
+    private fun report(stop: String? = null, summary: String = "") =
+        onProgress(FarmProgress(won, fairies, heals, thrills, requests, banked, stop, summary), page)
+
+    /** One server request, spaced at least MIN_INTERVAL_MS after the previous one. */
+    private fun req(fn: () -> Page): Page {
+        var wait = last + MIN_INTERVAL_MS - System.currentTimeMillis()
+        while (wait > 0 && !cancelled()) { Thread.sleep(minOf(wait, 100)); wait -= 100 }
+        try { return fn() } finally { requests++; last = System.currentTimeMillis() }
+    }
+
+    private fun get(href: String): Page = req { client.go(href) }.also { report() }
+
+    private fun bank(keep: Int): Pair<Int, String?> {
+        val gold = statusOf(page).gold ?: 0
+        val n = gold - maxOf(keep, 0)
+        if (n <= 0) return 0 to null
+        val village = navBy(page, "^village\\.php") ?: return 0 to "no village link to bank from"
+        get(village.href)
+        val bankNav = navBy(page, "^bank\\.php(\\?c=|$)") ?: return 0 to "no bank link in the village"
+        get(bankNav.href)
+        val dep = navBy(page, "bank\\.php\\?op=deposit") ?: return 0 to "bank has no deposit option"
+        get(dep.href)
+        val form = page.forms.firstOrNull { it.action.contains("bank.php") }
+        val field = form?.fields?.firstOrNull { it.kind == "text" }
+        if (form == null || field == null || form.buttons.isEmpty()) return 0 to "bank deposit form not found"
+        req { client.submit(form, mapOf(field.name to listOf(n.toString())), form.buttons[0]) }.also { report() }
+        val back = navBy(page, "^village\\.php") ?: return n to "deposited but no way back to the village"
+        get(back.href)
+        val forest = navBy(page, "^forest\\.php") ?: return n to "deposited but no forest link in the village"
+        get(forest.href)
+        return n to null
+    }
+
+    /** Runs on a background thread. Always ends with a final report() carrying the stop reason. */
+    fun run(): FarmProgress {
+        val start = statusOf(page)
+        var stop = "finished"
+        val kills = opts.kills.coerceIn(1, 500)
+        val healBelow = opts.healBelowPct.coerceIn(10, 95)
+        var step = 0
+        try {
+            while (won < kills) {
+                val p = page
+                val st = statusOf(p)
+                if (cancelled()) { stop = "stopped by you"; break }
+                if (requests >= opts.maxRequests) { stop = "request budget used up"; break }
+                if (!client.loggedIn || Client.isLoggedOut(p)) { stop = "logged out"; break }
+                val text = p.body.joinToString("") { it.text }
+                if (Regex("you have been slain|you are dead", RegexOption.IGNORE_CASE).containsMatchIn(text)) { stop = "died"; break }
+                val hp = st.hp; val mx = st.maxHp
+                val use = if (opts.fairy == "auto") (if ((st.gems ?: 0) > opts.keepGems) "accept" else "decline") else opts.fairy
+                when (val a = farmAction(p, use)) {
+                    is FarmStep.Fairy -> { fairies++; if (use == "accept") accepted++; get(a.nav.href) }
+                    is FarmStep.Fight -> {
+                        if (hp != null && mx != null && mx > 0 && hp * 100 < 25 * mx) { stop = "HP low mid-fight ($hp/$mx); take over"; break }
+                        val after = req { client.go(a.nav.href) }
+                        if (Regex("you have slain", RegexOption.IGNORE_CASE).containsMatchIn(after.body.joinToString("") { it.text })) won++
+                        report()
+                    }
+                    is FarmStep.Forest -> {
+                        if (opts.bankOver > 0 && (st.gold ?: 0) > opts.bankOver) {
+                            val (n, err) = bank(opts.bankKeep)
+                            banked += n
+                            if (err != null) { stop = "bank trip failed: $err"; break }
+                            continue
+                        }
+                        if (hp != null && mx != null && mx > 0 && hp * 100 < healBelow * mx) {
+                            val go = navBy(p, "^healer\\.php(\\?c=|$)")
+                            if (go == null) { stop = "hurt but no healer link on this page"; break }
+                            get(go.href)
+                            val buy = navBy(page, "healer\\.php\\?op=buy&pct=100\\b")
+                            if (buy == null) { stop = "no full-heal option"; break }
+                            val cost = if ("gold" in buy.label) farmNum(buy.label.replace(Regex("^.*?-"), "")) else null
+                            if (cost != null && st.gold != null && cost > st.gold) { stop = "full heal costs $cost, have ${st.gold}"; break }
+                            get(buy.href)
+                            val hpAfter = statusOf(page).hp
+                            if (hpAfter == null || hpAfter <= hp) {
+                                navBy(page, "^forest\\.php")?.let { get(it.href) }
+                                stop = "heal failed at HP $hp/$mx with ${st.gold} gold (raise bank keep or lower bank over)"
+                                break
+                            }
+                            heals++
+                            // the healer's page has no fight menu; head back to the forest
+                            if (farmAction(page, use) is FarmStep.Unknown) navBy(page, "^forest\\.php")?.let { get(it.href) }
+                            continue
+                        }
+                        step++
+                        val thrill = opts.mode == "thrill" || (opts.mode == "mix" && step % 3 == 0)
+                        if (thrill) thrills++
+                        get((if (thrill) a.thrill else a.look).href)
+                    }
+                    FarmStep.Unknown -> { stop = "unrecognised page '${p.title}'; take over"; break }
+                }
+            }
+            if (opts.bankOver > 0 && (stop == "finished" || stop == "request budget used up")
+                && farmAction(page, "decline") is FarmStep.Forest && (statusOf(page).gold ?: 0) > opts.bankKeep) {
+                val (n, err) = bank(0)
+                banked += n
+                if (err != null) stop += "; final bank failed: $err"
+            }
+        } catch (e: Exception) {
+            stop = "error: ${e.message ?: e.javaClass.simpleName}"
+        }
+        val end = statusOf(page)
+        fun d(a: Int?, b: Int?) = (b ?: 0) - (a ?: 0)
+        fun signed(n: Int) = if (n >= 0) "+$n" else "$n"
+        val summary = "Farm $stop.\n" +
+            "Kills $won · fairies $fairies ($accepted accepted) · heals $heals · thrills $thrills · requests $requests\n" +
+            "Gold ${start.gold} → ${end.gold} (${signed(d(start.gold, end.gold))}) · banked $banked · gems ${signed(d(start.gems, end.gems))}\n" +
+            "XP ${signed(d(start.xp, end.xp))} · HP ${end.hp}/${end.maxHp} · turns ${end.turns}"
+        val fin = FarmProgress(won, fairies, heals, thrills, requests, banked, stop, summary)
+        onProgress(fin, page)
+        return fin
+    }
+
+    companion object { const val MIN_INTERVAL_MS = 1500L }
+}

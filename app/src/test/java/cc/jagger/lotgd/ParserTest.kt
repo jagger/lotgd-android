@@ -31,3 +31,23 @@ class ParserTest {
 
     @Test fun bodyHasColor() = assertTrue(load("village").body.any { it.color != null })
 }
+
+class FarmTest {
+    private fun page(vararg labels: String) = Page("u", "t", emptyList(),
+        labels.mapIndexed { i, l -> Nav("", "", l, "x$i.php") }, emptyList(), emptyList(), emptyMap(), null, emptyMap())
+
+    @Test fun forestMenu() {
+        val a = farmAction(page("(L) Look for Something to Kill", "(T) Go Thrillseeking", "(H) Healer's Hut"), "decline")
+        assertTrue(a is FarmStep.Forest)
+    }
+    @Test fun fightNeedsRun() {
+        assertTrue(farmAction(page("(F) Fight", "(R) Run"), "decline") is FarmStep.Fight)
+        assertTrue(farmAction(page("(F) Fight"), "decline") is FarmStep.Unknown)
+    }
+    @Test fun fairyChoice() {
+        val p = page("(G) Give her a gem", "(N) Don't give her a gem")
+        assertEquals("x1.php", (farmAction(p, "decline") as FarmStep.Fairy).nav.href)
+        assertEquals("x0.php", (farmAction(p, "accept") as FarmStep.Fairy).nav.href)
+    }
+    @Test fun numParses() = assertEquals(1234, farmNum("1,234 gold"))
+}

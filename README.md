@@ -22,4 +22,4 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 ## Status
 
-First version: core play loop (login, pages, navs, forms, stats, mail). Not yet ported: `lotgd_farm`, in-game logout on "Log out".
+First version: core play loop (login, pages, navs, forms, stats, mail). `Farm.kt` ports `lotgd_farm` (forest loop, shown as a card on the forest menu). Not yet ported: in-game logout on "Log out".

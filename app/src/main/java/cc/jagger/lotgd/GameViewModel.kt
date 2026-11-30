@@ -22,6 +22,27 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     val loggedIn get() = client.loggedIn
 
+    var farming by mutableStateOf<FarmProgress?>(null); private set
+    var farmResult by mutableStateOf<String?>(null); private set
+    @Volatile private var farmStop = false
+
+    fun farm(opts: FarmOpts) {
+        if (busy) return
+        busy = true; error = null; farmStop = false; farmResult = null
+        farming = FarmProgress()
+        viewModelScope.launch {
+            try {
+                val fin = withContext(Dispatchers.IO) {
+                    Farm(client, opts, { farmStop }) { prog, p -> farming = prog; page = p }.run()
+                }
+                farmResult = fin.summary
+            } catch (e: Exception) { error = e.message ?: e.javaClass.simpleName }
+            finally { busy = false; farming = null }
+        }
+    }
+    fun stopFarm() { farmStop = true }
+    fun dismissFarmResult() { farmResult = null }
+
     private fun run(block: () -> Page) {
         if (busy) return
         busy = true; error = null
