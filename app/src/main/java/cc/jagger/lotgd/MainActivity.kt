@@ -100,6 +100,7 @@ fun LoginScreen(vm: GameViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GameScreen(vm: GameViewModel, page: Page) {
     var statsOpen by remember { mutableStateOf(false) }
@@ -117,7 +118,9 @@ fun GameScreen(vm: GameViewModel, page: Page) {
             val sections = page.navs.filter { !it.inline }.groupBy { it.section }
             sections.forEach { (section, items) ->
                 if (section.isNotBlank()) Text(section, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                items.forEach { n -> NavButton(n.label, n.key, vm.busy) { vm.nav(n) } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items.forEach { n -> NavChip(n.label, vm.busy) { vm.nav(n) } }
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -165,11 +168,9 @@ private fun StatsPanel(page: Page) {
 }
 
 @Composable
-private fun NavButton(label: String, key: String, busy: Boolean, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(label, modifier = Modifier.weight(1f))
-        if (key.isNotBlank()) Text(key.uppercase(), color = Muted, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-    }
+private fun NavChip(label: String, busy: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = !busy, modifier = Modifier.heightIn(min = 40.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text(label, fontSize = 14.sp) }
 }
 
 @Composable
