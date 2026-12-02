@@ -17,6 +17,7 @@ data class FarmOpts(
 data class FarmProgress(
     val kills: Int = 0, val fairies: Int = 0, val heals: Int = 0, val thrills: Int = 0,
     val requests: Int = 0, val banked: Int = 0, val skills: Int = 0,
+    val status: String = "",       // e.g. waiting to retry after a timeout
     val stop: String? = null,       // null while running
     val summary: String = "",
 )
@@ -83,14 +84,35 @@ class Farm(
 
     private val page get() = client.page!!
 
-    private fun report(stop: String? = null, summary: String = "") =
-        onProgress(FarmProgress(won, fairies, heals, thrills, requests, banked, skills, stop, summary), page)
+    private var status = ""
 
-    /** One server request, spaced at least MIN_INTERVAL_MS after the previous one. */
+    private fun report(stop: String? = null, summary: String = "") =
+        onProgress(FarmProgress(won, fairies, heals, thrills, requests, banked, skills, status, stop, summary), page)
+
+    private fun pause(ms: Long) {
+        var left = ms
+        while (left > 0 && !cancelled()) { Thread.sleep(minOf(left, 100)); left -= 100 }
+    }
+
+    private fun transient(e: Exception) =
+        e is java.io.IOException || (e is LotgdException && e.message?.startsWith("Server answered 5") == true)
+
+    /** One server request, spaced at least MIN_INTERVAL_MS after the previous one. Timeouts and 5xx
+     *  answers are retried with growing waits (1, 2, 5, 10, 15, 30 s) before giving up. */
     private fun req(fn: () -> Page): Page {
-        var wait = last + MIN_INTERVAL_MS - System.currentTimeMillis()
-        while (wait > 0 && !cancelled()) { Thread.sleep(minOf(wait, 100)); wait -= 100 }
-        try { return fn() } finally { requests++; last = System.currentTimeMillis() }
+        pause(last + MIN_INTERVAL_MS - System.currentTimeMillis())
+        var attempt = 0
+        while (true) {
+            try {
+                return fn().also { status = "" }
+            } catch (e: Exception) {
+                if (!transient(e) || attempt >= RETRY_WAITS_S.size || cancelled()) throw e
+                val wait = RETRY_WAITS_S[attempt++]
+                status = "Server problem (${e.message ?: e.javaClass.simpleName}); retry $attempt/${RETRY_WAITS_S.size} in ${wait}s"
+                report(); pause(wait * 1000L)
+                if (cancelled()) throw e
+            } finally { requests++; last = System.currentTimeMillis() }
+        }
     }
 
     private fun get(href: String): Page = req { client.go(href) }.also { report() }
@@ -195,10 +217,13 @@ class Farm(
             "Kills $won · skills $skills · fairies $fairies ($accepted accepted) · heals $heals · thrills $thrills · requests $requests\n" +
             "Gold ${start.gold} → ${end.gold} (${signed(d(start.gold, end.gold))}) · banked $banked · gems ${signed(d(start.gems, end.gems))}\n" +
             "XP ${signed(d(start.xp, end.xp))} · HP ${end.hp}/${end.maxHp} · turns ${end.turns}"
-        val fin = FarmProgress(won, fairies, heals, thrills, requests, banked, skills, stop, summary)
+        val fin = FarmProgress(won, fairies, heals, thrills, requests, banked, skills, status, stop, summary)
         onProgress(fin, page)
         return fin
     }
 
-    companion object { const val MIN_INTERVAL_MS = 1500L }
+    companion object {
+        const val MIN_INTERVAL_MS = 1500L
+        val RETRY_WAITS_S = listOf(1, 2, 5, 10, 15, 30)
+    }
 }

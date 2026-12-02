@@ -260,6 +260,7 @@ private fun FarmCard(vm: GameViewModel, page: Page) {
     Column(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         run.let {
             Text("Farming… turns left ${statusOf(page).turns ?: "?"} · kills ${run.kills} · skills ${run.skills} · heals ${run.heals} · fairies ${run.fairies} · requests ${run.requests}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+            if (run.status.isNotEmpty()) Text(run.status, color = Color(0xFFFFE066), fontSize = 12.sp)
             Button(onClick = vm::stopFarm, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Stop after this request") }
         }
     }
