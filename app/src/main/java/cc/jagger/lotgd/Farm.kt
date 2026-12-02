@@ -7,6 +7,7 @@ data class FarmOpts(
     val mode: String = "look",      // look | thrill | mix
     val fairy: String = "auto",     // decline | accept | auto
     val healBelowPct: Int = 60,
+    val skillBelowPct: Int = 50,    // in a fight below this HP%, use the lowest-level special ability on offer
     val maxRequests: Int = 300,
     val keepGems: Int = 1,
     val bankOver: Int = 300,        // 0 turns banking off
@@ -15,7 +16,7 @@ data class FarmOpts(
 
 data class FarmProgress(
     val kills: Int = 0, val fairies: Int = 0, val heals: Int = 0, val thrills: Int = 0,
-    val requests: Int = 0, val banked: Int = 0,
+    val requests: Int = 0, val banked: Int = 0, val skills: Int = 0,
     val stop: String? = null,       // null while running
     val summary: String = "",
 )
@@ -42,6 +43,12 @@ private fun navBy(p: Page, pattern: String): Nav? {
 }
 
 private fun label(n: Nav) = n.label.replace(Regex("^\\(.\\)\\s*"), "").trim()
+
+/** The cheapest special ability offered in a fight (href `op=fight&skill=XX&l=N`, lowest N), or null. */
+fun lowestSkill(p: Page): Nav? {
+    val re = Regex("op=fight&skill=\\w+&l=(\\d+)")
+    return p.navs.mapNotNull { n -> re.find(n.href)?.let { n to it.groupValues[1].toInt() } }.minByOrNull { it.second }?.first
+}
 
 sealed interface FarmStep {
     data class Fairy(val nav: Nav) : FarmStep
@@ -72,12 +79,12 @@ class Farm(
     private var last = 0L
     private var requests = 0
     private var won = 0; private var fairies = 0; private var accepted = 0
-    private var heals = 0; private var thrills = 0; private var banked = 0
+    private var skills = 0; private var heals = 0; private var thrills = 0; private var banked = 0
 
     private val page get() = client.page!!
 
     private fun report(stop: String? = null, summary: String = "") =
-        onProgress(FarmProgress(won, fairies, heals, thrills, requests, banked, stop, summary), page)
+        onProgress(FarmProgress(won, fairies, heals, thrills, requests, banked, skills, stop, summary), page)
 
     /** One server request, spaced at least MIN_INTERVAL_MS after the previous one. */
     private fun req(fn: () -> Page): Page {
@@ -131,17 +138,13 @@ class Farm(
                     is FarmStep.Fairy -> { fairies++; if (use == "accept") accepted++; get(a.nav.href) }
                     is FarmStep.Fight -> {
                         if (hp != null && mx != null && mx > 0 && hp * 100 < 25 * mx) { stop = "HP low mid-fight ($hp/$mx); take over"; break }
-                        val after = req { client.go(a.nav.href) }
+                        val skill = if (hp != null && mx != null && mx > 0 && hp * 100 < opts.skillBelowPct * mx) lowestSkill(p) else null
+                        if (skill != null) skills++
+                        val after = req { client.go((skill ?: a.nav).href) }
                         if (Regex("you have slain", RegexOption.IGNORE_CASE).containsMatchIn(after.body.joinToString("") { it.text })) won++
                         report()
                     }
                     is FarmStep.Forest -> {
-                        if (opts.bankOver > 0 && (st.gold ?: 0) > opts.bankOver) {
-                            val (n, err) = bank(opts.bankKeep)
-                            banked += n
-                            if (err != null) { stop = "bank trip failed: $err"; break }
-                            continue
-                        }
                         if (hp != null && mx != null && mx > 0 && hp * 100 < healBelow * mx) {
                             val go = navBy(p, "^healer\\.php(\\?c=|$)")
                             if (go == null) { stop = "hurt but no healer link on this page"; break }
@@ -160,6 +163,12 @@ class Farm(
                             heals++
                             // the healer's page has no fight menu; head back to the forest
                             if (farmAction(page, use) is FarmStep.Unknown) navBy(page, "^forest\\.php")?.let { get(it.href) }
+                            continue
+                        }
+                        if (opts.bankOver > 0 && (st.gold ?: 0) > opts.bankOver) {
+                            val (n, err) = bank(opts.bankKeep)
+                            banked += n
+                            if (err != null) { stop = "bank trip failed: $err"; break }
                             continue
                         }
                         step++
@@ -183,10 +192,10 @@ class Farm(
         fun d(a: Int?, b: Int?) = (b ?: 0) - (a ?: 0)
         fun signed(n: Int) = if (n >= 0) "+$n" else "$n"
         val summary = "Farm $stop.\n" +
-            "Kills $won · fairies $fairies ($accepted accepted) · heals $heals · thrills $thrills · requests $requests\n" +
+            "Kills $won · skills $skills · fairies $fairies ($accepted accepted) · heals $heals · thrills $thrills · requests $requests\n" +
             "Gold ${start.gold} → ${end.gold} (${signed(d(start.gold, end.gold))}) · banked $banked · gems ${signed(d(start.gems, end.gems))}\n" +
             "XP ${signed(d(start.xp, end.xp))} · HP ${end.hp}/${end.maxHp} · turns ${end.turns}"
-        val fin = FarmProgress(won, fairies, heals, thrills, requests, banked, stop, summary)
+        val fin = FarmProgress(won, fairies, heals, thrills, requests, banked, skills, stop, summary)
         onProgress(fin, page)
         return fin
     }

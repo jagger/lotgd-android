@@ -50,4 +50,13 @@ class FarmTest {
         assertEquals("x0.php", (farmAction(p, "accept") as FarmStep.Fairy).nav.href)
     }
     @Test fun numParses() = assertEquals(1234, farmNum("1,234 gold"))
+    @Test fun lowestSkillPicksSmallestLevel() {
+        val p = Page("u", "t", emptyList(), listOf(
+            Nav("", "", "(F) Fight", "forest.php?op=fight&c=1"),
+            Nav("", "", "Poison Blade (2)", "forest.php?op=fight&skill=TS&l=2&c=1"),
+            Nav("", "", "Insult (1)", "forest.php?op=fight&skill=TS&l=1&c=1"),
+            Nav("", "", "Fancy (5)", "forest.php?op=fight&skill=TS&l=5&c=1")),
+            emptyList(), emptyList(), emptyMap(), null, emptyMap())
+        assertEquals("forest.php?op=fight&skill=TS&l=1&c=1", lowestSkill(p)!!.href)
+    }
 }
