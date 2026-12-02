@@ -75,7 +75,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun forget(name: String) { store.forget(name); characters = store.characters() }
     fun nav(n: Nav) = run { client.go(n.href) }
     fun submit(f: Form, values: Map<String, List<String>>, b: Button?) = run { client.submit(f, values, b) }
-    fun mail() = run { client.mail() }
+    private var beforeMail: String? = null
+    val inMail get() = page?.url?.substringBefore('?')?.endsWith("mail.php") == true
+    fun mail() { if (!inMail) beforeMail = page?.url; run { client.mail() } }
+    fun closeMail() = run { beforeMail?.let { client.go(it) } ?: client.home() }
     fun refresh() = run { client.page?.let { client.go(it.url) } ?: client.home() }
     fun logout() {
         client = Client(store.server); page = null; error = null

@@ -116,7 +116,7 @@ fun GameScreen(vm: GameViewModel, page: Page) {
     if (farmOpen) FarmDialog({ farmOpen = false }) { farmOpen = false; vm.farm(it) }
     val scroll = rememberScrollState()
     LaunchedEffect(page) { scroll.scrollTo(0) }
-    BackHandler { vm.logout() }
+    BackHandler { if (vm.inMail) vm.closeMail() else vm.logout() }
     Column(Modifier.fillMaxSize()) {
         TopBar(vm, page, statsOpen) { statsOpen = !statsOpen }
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -151,7 +151,8 @@ private fun TopBar(vm: GameViewModel, page: Page, open: Boolean, toggle: () -> U
             Text(summary.ifEmpty { "Not logged in" }, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
             Text(if (open) "Hide character" else "Show character", fontSize = 11.sp, color = Muted)
         }
-        page.mail?.let { (new, old) ->
+        if (vm.inMail) TextButton(onClick = vm::closeMail, enabled = !vm.busy) { Text("Close mail", color = Accent) }
+        else page.mail?.let { (new, old) ->
             TextButton(onClick = vm::mail, enabled = !vm.busy) {
                 Text(if (new > 0) "Mail ($new new)" else "Mail ($old)", color = if (new > 0) Color(0xFFFFE066) else Muted)
             }
@@ -258,7 +259,7 @@ private fun FarmCard(vm: GameViewModel, page: Page) {
     if (run == null) return
     Column(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         run.let {
-            Text("Farming… kills ${run.kills} · skills ${run.skills} · heals ${run.heals} · fairies ${run.fairies} · requests ${run.requests}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+            Text("Farming… turns left ${statusOf(page).turns ?: "?"} · kills ${run.kills} · skills ${run.skills} · heals ${run.heals} · fairies ${run.fairies} · requests ${run.requests}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
             Button(onClick = vm::stopFarm, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Stop after this request") }
         }
     }
