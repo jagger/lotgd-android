@@ -104,6 +104,18 @@ private class Renderer(val navs: MutableList<Nav>?) {
         return true
     }
 
+    /** Name for a bare "[1]" link in a row (table row or div grid): the row's other cells, first and last. */
+    private fun rowLabel(el: Element): String {
+        var row = el.parent() ?: return ""
+        if (row.normalName() in setOf("td", "th")) row = row.parents().firstOrNull { it.normalName() == "tr" } ?: return ""
+        val cells = row.children().filter { it !== el && !it.parents().contains(el) && el.parents().none { p -> p === it } }
+        if (cells.size > 8) return ""
+        val texts = cells.map { clean(it.text()) }.filter { it.isNotEmpty() }
+        if (texts.isEmpty()) return ""
+        val name = if (texts.size == 1) texts[0] else "${texts[0]} – ${texts.last()}"
+        return if (name.length <= 60) name else name.take(57) + "..."
+    }
+
     private fun tag(el: Element, parent: Seg) {
         val name = el.normalName()
         var st = parent
@@ -120,7 +132,13 @@ private class Renderer(val navs: MutableList<Nav>?) {
         }
         if (name == "a" && navs != null && isGameLink(el)) {
             val label = clean(el.text())
-            if (label.isNotEmpty()) {
+            val hot = Regex("^\\[([A-Za-z0-9])\\]\\s*(.*)$").find(label)
+            if (hot != null) {
+                // a link carrying its own [1]/[H] hotkey is a menu entry, not a numbered in-text link
+                val name = hot.groupValues[2].ifEmpty { rowLabel(el) }.ifEmpty { "option ${hot.groupValues[1]}" }
+                navs += Nav("", hot.groupValues[1], name, el.attr("href").trim())
+                st = st.copy(link = navs.size - 1, color = 0x66D9E8, underline = true)
+            } else if (label.isNotEmpty()) {
                 navs += Nav("", "", label, el.attr("href").trim(), inline = true)
                 st = st.copy(link = navs.size - 1, color = 0x66D9E8, underline = true)
             }
