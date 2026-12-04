@@ -26,8 +26,11 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     var farmResult by mutableStateOf<String?>(null); private set
     @Volatile private var farmStop = false
 
+    fun farmDefaults(graveyard: Boolean) = store.farmOpts(graveyard)
+
     fun farm(opts: FarmOpts) {
         if (busy) return
+        store.saveFarmOpts(opts)
         busy = true; error = null; farmStop = false; farmResult = null
         farming = FarmProgress()
         viewModelScope.launch {

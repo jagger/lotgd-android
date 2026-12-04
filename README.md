@@ -22,4 +22,4 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 ## Status
 
-First version: core play loop (login, pages, navs, forms, stats, mail). `Farm.kt` ports `lotgd_farm` (forest loop, shown as a card on the forest menu). Not yet ported: in-game logout on "Log out".
+First version: core play loop (login, pages, navs, forms, stats, mail). `Farm.kt` ports `lotgd_farm` (forest loop, shown as a card on the forest menu; graveyard torments too). The farm dialog sets every option (search mode, gem fairy and gems to keep, heal %, special-ability %, gold kept for heals, bank threshold) and remembers them; gold kept and bank threshold default to auto, from the heal price ln(level) × (missing HP + 10). Not yet ported: in-game logout on "Log out".

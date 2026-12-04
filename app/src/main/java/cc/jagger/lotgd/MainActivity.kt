@@ -113,7 +113,7 @@ fun LoginScreen(vm: GameViewModel) {
 fun GameScreen(vm: GameViewModel, page: Page) {
     var statsOpen by remember { mutableStateOf(false) }
     var farmOpen by remember { mutableStateOf(false) }
-    if (farmOpen) FarmDialog(graveyard = graveAction(page) !is GraveStep.Unknown, { farmOpen = false }) { farmOpen = false; vm.farm(it) }
+    if (farmOpen) FarmDialog(graveAction(page) !is GraveStep.Unknown, vm::farmDefaults, { farmOpen = false }) { farmOpen = false; vm.farm(it) }
     val scroll = rememberScrollState()
     LaunchedEffect(page) { scroll.scrollTo(0) }
     BackHandler { if (vm.inMail) vm.closeMail() else vm.logout() }
@@ -270,32 +270,57 @@ private fun FarmCard(vm: GameViewModel, page: Page) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FarmDialog(graveyard: Boolean, onDismiss: () -> Unit, onStart: (FarmOpts) -> Unit) {
-    var kills by rememberSaveable { mutableStateOf("20") }
-    var mode by rememberSaveable { mutableStateOf("look") }
-    var fairy by rememberSaveable { mutableStateOf("auto") }
+private fun FarmDialog(graveyard: Boolean, defaults: (Boolean) -> FarmOpts, onDismiss: () -> Unit, onStart: (FarmOpts) -> Unit) {
+    val d = remember { defaults(graveyard) }  // what you used last time
+    var kills by rememberSaveable { mutableStateOf(d.kills.toString()) }
+    var mode by rememberSaveable { mutableStateOf(d.mode) }
+    var fairy by rememberSaveable { mutableStateOf(d.fairy) }
+    var keepGems by rememberSaveable { mutableStateOf(d.keepGems.toString()) }
+    var heal by rememberSaveable { mutableStateOf(d.healBelowPct.toString()) }
+    var skill by rememberSaveable { mutableStateOf(d.skillBelowPct.toString()) }
+    var keep by rememberSaveable { mutableStateOf(d.bankKeep?.toString() ?: "") }  // blank = auto
+    var over by rememberSaveable { mutableStateOf(d.bankOver?.toString() ?: "") }
+    var restore by rememberSaveable { mutableStateOf(d.restorePct.toString()) }
+    @Composable fun num(value: String, onChange: (String) -> Unit, label: String, hint: String? = null) =
+        OutlinedTextField(value, { onChange(it.filter(Char::isDigit).take(6)) }, label = { Text(label) }, singleLine = true,
+            supportingText = hint?.let { { Text(it) } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (graveyard) "Torment souls" else "Farm the forest") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(kills, { kills = it.filter(Char::isDigit).take(3) }, label = { Text(if (graveyard) "Torments to win" else "Fights to win") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                if (graveyard) Text("Restores your soul (costs favor) when it is under 35% of max, before a torment. Never flees, resurrects or leaves the graveyard. Stops when torments run out.", color = Muted, fontSize = 12.sp)
-                else {
-                Text("Search", color = Muted, fontSize = 12.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("look" to "Look", "thrill" to "Thrillseek", "mix" to "Mix").forEach { (v, l) -> FilterChip(mode == v, { mode = v }, { Text(l) }) }
-                }
-                Text("Gem fairy", color = Muted, fontSize = 12.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("decline" to "Decline", "accept" to "Accept", "auto" to "Accept above 1 gem").forEach { (v, l) -> FilterChip(fairy == v, { fairy = v }, { Text(l) }) }
-                }
-                Text("Heals below 60% HP (before any bank trip), uses your lowest-level special ability in fights below 50% HP, banks gold over 300 (keeps 150). Never runs, shops or attacks players.", color = Muted, fontSize = 12.sp)
+                num(kills, { kills = it.take(3) }, if (graveyard) "Torments to win" else "Fights to win")
+                if (graveyard) {
+                    num(restore, { restore = it.take(3) }, "Restore soul below % of max", "Costs favor. 0 = never restore.")
+                    Text("Never flees, resurrects or leaves the graveyard. Stops when torments run out.", color = Muted, fontSize = 12.sp)
+                } else {
+                    Text("Search", color = Muted, fontSize = 12.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("look" to "Look", "thrill" to "Thrillseek", "mix" to "Mix").forEach { (v, l) -> FilterChip(mode == v, { mode = v }, { Text(l) }) }
+                    }
+                    Text("Gem fairy", color = Muted, fontSize = 12.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("decline" to "Decline", "accept" to "Accept", "auto" to "Accept above…").forEach { (v, l) -> FilterChip(fairy == v, { fairy = v }, { Text(l) }) }
+                    }
+                    if (fairy == "auto") num(keepGems, { keepGems = it.take(3) }, "Gems to keep", "Gives the fairy a gem only while you hold more than this.")
+                    num(heal, { heal = it.take(3) }, "Heal when HP is below %")
+                    num(skill, { skill = it.take(3) }, "Use cheapest special ability below HP %", "0 = never.")
+                    num(keep, { keep = it }, "Gold to keep for heals", "Blank = auto: a full heal's price (ln(level) × (missing HP + 10)) from 75% HP gone.")
+                    num(over, { over = it }, "Bank when gold on hand passes", "Blank = auto (twice the keep, min 100). 0 = never bank.")
+                    Text("Heals before any bank trip. Never runs, shops or attacks players.", color = Muted, fontSize = 12.sp)
                 }
             }
         },
-        confirmButton = { TextButton(enabled = kills.isNotEmpty(), onClick = { onStart(FarmOpts(kills = kills.toIntOrNull() ?: 20, mode = mode, fairy = fairy, graveyard = graveyard)) }) { Text("Start farming") } },
+        confirmButton = {
+            TextButton(enabled = kills.isNotEmpty(), onClick = {
+                onStart(FarmOpts(
+                    kills = kills.toIntOrNull() ?: d.kills, mode = mode, fairy = fairy, graveyard = graveyard,
+                    keepGems = keepGems.toIntOrNull() ?: d.keepGems, healBelowPct = heal.toIntOrNull() ?: d.healBelowPct,
+                    skillBelowPct = skill.toIntOrNull() ?: 0, bankKeep = keep.toIntOrNull(), bankOver = over.toIntOrNull(),
+                    restorePct = restore.toIntOrNull() ?: d.restorePct,
+                ))
+            }) { Text("Start farming") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

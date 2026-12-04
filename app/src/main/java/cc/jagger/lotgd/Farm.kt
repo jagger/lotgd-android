@@ -10,8 +10,8 @@ data class FarmOpts(
     val skillBelowPct: Int = 50,    // in a fight below this HP%, use the lowest-level special ability on offer
     val maxRequests: Int = 300,
     val keepGems: Int = 1,
-    val bankOver: Int = 300,        // 0 turns banking off
-    val bankKeep: Int = 150,
+    val bankOver: Int? = null,      // gold on hand that triggers a bank trip; null = auto (twice the keep, min 100), 0 = never bank
+    val bankKeep: Int? = null,      // gold kept for heals; null = auto (see healReserve)
     val graveyard: Boolean = false, // torment souls in the graveyard instead of the forest
     val restorePct: Int = 35,       // graveyard: restore soul (costs favor) below this % of max before a torment
 )
@@ -56,6 +56,13 @@ fun lowestSkill(p: Page): Nav? {
     val re = Regex("op=fight&skill=\\w+&l=(\\d+)")
     return p.navs.mapNotNull { n -> re.find(n.href)?.let { n to it.groupValues[1].toInt() } }.minByOrNull { it.second }?.first
 }
+
+/** Gold for a full heal: stock LoTGD charges ln(level) * (missing HP + 10). */
+fun healCost(level: Int, missingHp: Int): Int = Math.round(kotlin.math.ln(maxOf(level, 1).toDouble()) * (maxOf(missingHp, 0) + 10)).toInt().coerceAtLeast(0)
+
+/** Gold to keep on hand so a full heal stays affordable even from 75% of max HP gone, or null if level/HP are unknown. */
+fun healReserve(level: Int?, maxHp: Int?): Int? =
+    if (level == null || level < 1 || maxHp == null || maxHp < 1) null else healCost(level, Math.ceil(maxHp * 0.75).toInt())
 
 sealed interface GraveStep {
     data class Fight(val nav: Nav) : GraveStep
@@ -109,6 +116,12 @@ class Farm(
     private val page get() = client.page!!
 
     private var status = ""
+
+    /** (bank over, bank keep) for this status: auto values come from the heal-cost formula. */
+    private fun limits(st: Status): Pair<Int, Int> {
+        val keep = opts.bankKeep ?: healReserve(st.level, st.maxHp) ?: 150
+        return (opts.bankOver ?: maxOf(100, 2 * keep)) to keep
+    }
 
     private fun report(stop: String? = null, summary: String = "") =
         onProgress(FarmProgress(won, fairies, heals, thrills, requests, banked, skills, status, stop, summary), page)
@@ -237,6 +250,7 @@ class Farm(
                 val text = p.body.joinToString("") { it.text }
                 if (Regex("you have been slain|you are dead", RegexOption.IGNORE_CASE).containsMatchIn(text)) { stop = "died"; break }
                 val hp = st.hp; val mx = st.maxHp
+                val (bankOver, bankKeep) = limits(st)
                 val use = if (opts.fairy == "auto") (if ((st.gems ?: 0) > opts.keepGems) "accept" else "decline") else opts.fairy
                 when (val a = farmAction(p, use)) {
                     is FarmStep.Fairy -> { fairies++; if (use == "accept") accepted++; get(a.nav.href) }
@@ -269,8 +283,8 @@ class Farm(
                             if (farmAction(page, use) is FarmStep.Unknown) navBy(page, "^forest\\.php")?.let { get(it.href) }
                             continue
                         }
-                        if (opts.bankOver > 0 && (st.gold ?: 0) > opts.bankOver) {
-                            val (n, err) = bank(opts.bankKeep)
+                        if (bankOver > 0 && (st.gold ?: 0) > maxOf(bankOver, bankKeep)) {
+                            val (n, err) = bank(bankKeep)
                             banked += n
                             if (err != null) { stop = "bank trip failed: $err"; break }
                             continue
@@ -283,8 +297,9 @@ class Farm(
                     FarmStep.Unknown -> { stop = "unrecognised page '${p.title}'; take over"; break }
                 }
             }
-            if (opts.bankOver > 0 && (stop == "finished" || stop == "request budget used up")
-                && farmAction(page, "decline") is FarmStep.Forest && (statusOf(page).gold ?: 0) > opts.bankKeep) {
+            val (finalOver, finalKeep) = limits(statusOf(page))
+            if (finalOver > 0 && (stop == "finished" || stop == "request budget used up")
+                && farmAction(page, "decline") is FarmStep.Forest && (statusOf(page).gold ?: 0) > finalKeep) {
                 val (n, err) = bank(0)
                 banked += n
                 if (err != null) stop += "; final bank failed: $err"
