@@ -29,6 +29,21 @@ class ParserTest {
         assertTrue(p.body.any { it.text.contains("more)") } || p.gear["armor"]!!.size > 3)
     }
 
+    private fun lines(name: String) = load(name).body.joinToString("") { it.text }.split("\n")
+
+    @Test fun hallOfFameTableAligns() {
+        val l = lines("hof")
+        assertTrue(l.any { it == "   1  Mayor TurdFerguson      9      1      18           14" })
+        assertTrue(l.any { it == "Rank  Name                Kills  Level    Days    Best Days" })
+        assertEquals(10, load("hof").navs.size)
+    }
+
+    @Test fun curioDivGridAligns() {
+        val l = lines("curio")
+        assertTrue(l.any { it.startsWith("[1]  Box of Dog               Sealed shut") && it.endsWith("750 gold") })
+        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9"), load("curio").navs.map { it.key }.filter { it.length == 1 && it[0].isDigit() })
+    }
+
     @Test fun bodyHasColor() = assertTrue(load("village").body.any { it.color != null })
 }
 

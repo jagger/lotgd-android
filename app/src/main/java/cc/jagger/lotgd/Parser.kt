@@ -68,8 +68,13 @@ private fun isGameLink(a: Element): Boolean {
     return href.isNotEmpty() && !a.hasAttr("target") && !a.hasClass("nav") && !EXTERNAL.containsMatchIn(href)
 }
 
+private val NUMERIC = Regex("[\\d,.\\-+%/]+")
+
+private fun isGridDiv(el: Element) = el.normalName() == "div" && el.classNames().any { it.endsWith("grid") }
+
 private class Renderer(val navs: MutableList<Nav>?) {
     val out = ArrayList<Seg>()
+    private val consumed = HashSet<Element>()
     private fun plainEnd(): String = out.lastOrNull()?.text ?: ""
     private fun empty() = out.isEmpty()
     fun endsWithBreak() = empty() || plainEnd().endsWith("\n") || plainEnd().endsWith(" ")
@@ -116,6 +121,76 @@ private class Renderer(val navs: MutableList<Nav>?) {
         return if (name.length <= 60) name else name.take(57) + "..."
     }
 
+    /** Data tables (rankings, shop lists): align cells in columns. Tables holding another table are layout. */
+    private fun gridTable(table: Element, st: Seg): Boolean {
+        if (table.selectFirst("table table") != null || table.select("table").size > 1) return false
+        val rows = table.select("tr").map { tr -> tr.children().filter { it.normalName() == "td" || it.normalName() == "th" } }
+            .filter { it.isNotEmpty() }
+        if (rows.isEmpty() || rows.maxOf { it.size } < 2) return false
+        emitGrid(rows, st)
+        return true
+    }
+
+    /** Modules lay rows out as sibling <div class="x-grid"> rows (the curio shop): align the whole run. */
+    private fun divGrid(el: Element, st: Seg): Boolean {
+        if (el in consumed) return true
+        val run = arrayListOf(el)
+        var n: Node? = el.nextSibling()
+        while (n != null) {
+            if (n is Element) { if (isGridDiv(n)) run += n else break }
+            else if (n is TextNode && n.wholeText.isNotBlank()) break
+            n = n.nextSibling()
+        }
+        val rows = run.map { it.children().toList() }
+        if (rows.maxOf { it.size } < 2) return false
+        consumed.addAll(run)
+        emitGrid(rows, st)
+        return true
+    }
+
+    private fun emitGrid(rows: List<List<Element>>, st: Seg) {
+        class Cell(val segs: List<Seg>, val span: Int) { val len get() = segs.sumOf { it.text.length }; val plain get() = segs.joinToString("") { it.text } }
+        val grid = rows.map { cells ->
+            cells.map { td ->
+                val sub = Renderer(navs)
+                var cst = st
+                Colors.forClasses(td.classNames())?.let { cst = cst.copy(color = it) }
+                if (td.normalName() == "td" || td.normalName() == "th") sub.render(td, cst) else sub.tag(td, cst)
+                val flat = sub.out.map { it.copy(text = it.text.replace(Regex("\\s*\n\\s*"), " ")) }.filter { it.text.isNotEmpty() }.toMutableList()
+                if (flat.isNotEmpty()) flat[0] = flat[0].copy(text = flat[0].text.trimStart())
+                if (flat.isNotEmpty()) flat[flat.lastIndex] = flat.last().copy(text = flat.last().text.trimEnd())
+                Cell(flat.filter { it.text.isNotEmpty() }, td.attr("colspan").toIntOrNull() ?: 1)
+            }
+        }
+        val widths = HashMap<Int, Int>()
+        val numeric = HashMap<Int, Boolean>()
+        grid.forEachIndexed { ri, line ->
+            var col = 0
+            for (c in line) {
+                if (c.span == 1) {
+                    widths[col] = maxOf(widths[col] ?: 0, c.len)
+                    if (ri > 0) numeric[col] = (numeric[col] ?: true) && (c.plain.isBlank() || NUMERIC.matches(c.plain.trim()))
+                }
+                col += c.span
+            }
+        }
+        newline()
+        grid.forEachIndexed { ri, line ->
+            var col = 0
+            val cur = ArrayList<Seg>()
+            line.forEachIndexed { i, c ->
+                val pad = if (c.span == 1) (widths[col] ?: 0) - c.len else 0
+                val right = c.span == 1 && grid.size > 1 && numeric[col] == true && (ri == 0 || NUMERIC.matches(c.plain.trim()))
+                if (right && pad > 0) cur += Seg(" ".repeat(pad))
+                cur += c.segs
+                if (i != line.lastIndex) cur += Seg(" ".repeat(if (right) 0 else maxOf(pad, 0)) + "  ")
+                col += c.span
+            }
+            out += cur
+            out += Seg("\n")
+        }
+    }
+
     private fun tag(el: Element, parent: Seg) {
         val name = el.normalName()
         var st = parent
@@ -144,6 +219,8 @@ private class Renderer(val navs: MutableList<Nav>?) {
             }
         }
         if (name == "div" && bar(el)) return
+        if (name == "table" && gridTable(el, st)) return
+        if (name == "div" && isGridDiv(el) && divGrid(el, st)) return
         when (name) {
             "form" -> { newline(); render(el, st); newline(); return }
             "input" -> {
