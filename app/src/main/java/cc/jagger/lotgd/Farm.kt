@@ -12,6 +12,8 @@ data class FarmOpts(
     val keepGems: Int = 1,
     val bankOver: Int = 300,        // 0 turns banking off
     val bankKeep: Int = 150,
+    val graveyard: Boolean = false, // torment souls in the graveyard instead of the forest
+    val restorePct: Int = 35,       // graveyard: restore soul (costs favor) below this % of max before a torment
 )
 
 data class FarmProgress(
@@ -22,7 +24,10 @@ data class FarmProgress(
     val summary: String = "",
 )
 
-data class Status(val hp: Int?, val maxHp: Int?, val gold: Int?, val gems: Int?, val xp: Int?, val turns: Int?)
+data class Status(
+    val hp: Int?, val maxHp: Int?, val gold: Int?, val gems: Int?, val xp: Int?, val turns: Int?,
+    val soul: Int? = null, val level: Int? = null, val favor: Int? = null, val torments: Int? = null,
+)
 
 internal fun farmNum(text: String?): Int? =
     Regex("-?\\d[\\d,]*").find(text ?: "")?.value?.replace(",", "")?.toIntOrNull()
@@ -35,6 +40,7 @@ fun statusOf(p: Page): Status {
         hp?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull(),
         hp?.groupValues?.get(2)?.replace(",", "")?.toIntOrNull(),
         farmNum(st["Gold"]), farmNum(st["Gems"]), farmNum(st["Experience"]), farmNum(st["Turns"]),
+        farmNum(st["Soulpoints"]), farmNum(st["Level"]), farmNum(st["Favor"]), farmNum(st["Torments"]),
     )
 }
 
@@ -49,6 +55,24 @@ private fun label(n: Nav) = n.label.replace(Regex("^\\(.\\)\\s*"), "").trim()
 fun lowestSkill(p: Page): Nav? {
     val re = Regex("op=fight&skill=\\w+&l=(\\d+)")
     return p.navs.mapNotNull { n -> re.find(n.href)?.let { n to it.groupValues[1].toInt() } }.minByOrNull { it.second }?.first
+}
+
+sealed interface GraveStep {
+    data class Fight(val nav: Nav) : GraveStep
+    data class Menu(val search: Nav) : GraveStep
+    data class Back(val nav: Nav) : GraveStep
+    data object Empty : GraveStep
+    data object Unknown : GraveStep
+}
+
+/** What the graveyard loop should do on this page. Matched on hrefs, which don't change with the skin. */
+fun graveAction(p: Page): GraveStep {
+    val fight = navBy(p, "graveyard\\.php\\?op=fight\\b")
+    if (fight != null && navBy(p, "graveyard\\.php\\?op=run\\b") != null) return GraveStep.Fight(fight)
+    navBy(p, "graveyard\\.php\\?op=search\\b")?.let { return GraveStep.Menu(it) }
+    if (navBy(p, "graveyard\\.php\\?op=enter\\b") != null && navBy(p, "^list\\.php|shades\\.php") != null) return GraveStep.Empty
+    navBy(p, "^graveyard\\.php(\\?c=[\\d-]+)?$")?.let { return GraveStep.Back(it) }
+    return GraveStep.Unknown
 }
 
 sealed interface FarmStep {
@@ -138,8 +162,66 @@ class Farm(
         return n to null
     }
 
+    /** Graveyard loop: Look for Something to Torment, Fight to the end (never Run: it costs favor),
+     *  restoring soul first when it is low. Stops when torments run out. */
+    private fun runGrave(): FarmProgress {
+        val start = statusOf(page)
+        var stop = "finished"
+        var restores = 0
+        val goal = opts.kills.coerceIn(1, 200)
+        var top = start.soul?.let { maxOf(it, (start.level ?: 0) * 5 + 50) } ?: 0
+        try {
+            while (won < goal) {
+                val p = page
+                val st = statusOf(p)
+                if (cancelled()) { stop = "stopped by you"; break }
+                if (requests >= opts.maxRequests) { stop = "request budget used up"; break }
+                if (!client.loggedIn || Client.isLoggedOut(p)) { stop = "logged out"; break }
+                top = maxOf(top, st.soul ?: 0)
+                when (val a = graveAction(p)) {
+                    is GraveStep.Fight -> {
+                        val after = req { client.go(a.nav.href) }
+                        val text = after.body.joinToString("") { it.text }
+                        if (graveAction(after) !is GraveStep.Fight &&
+                            Regex("you have tormented", RegexOption.IGNORE_CASE).containsMatchIn(text)) won++
+                        report()
+                    }
+                    GraveStep.Empty -> { stop = "no torments left today"; break }
+                    is GraveStep.Back -> get(a.nav.href)
+                    is GraveStep.Menu -> {
+                        if (st.torments == 0) { stop = "no torments left today"; break }
+                        val soul = st.soul
+                        if (opts.restorePct > 0 && soul != null && top > 0 && soul * 100 < opts.restorePct * top) {
+                            // the restore link lives in the Mausoleum, one page in
+                            var rs = navBy(p, "graveyard\\.php\\?op=restore\\b")
+                            if (rs == null) navBy(p, "graveyard\\.php\\?op=enter\\b")?.let { get(it.href); rs = navBy(page, "graveyard\\.php\\?op=restore\\b") }
+                            if (rs == null) { stop = "soul low ($soul/$top) and no restore option"; break }
+                            get(rs!!.href); restores++
+                            val now = statusOf(page)
+                            if (now.favor == st.favor && (now.soul ?: 0) <= soul) { stop = "restore soul did nothing; take over"; break }
+                            continue
+                        }
+                        get(a.search.href)
+                    }
+                    GraveStep.Unknown -> { stop = "unrecognised page '${p.title}'; take over"; break }
+                }
+            }
+        } catch (e: Exception) {
+            stop = "error: ${e.message ?: e.javaClass.simpleName}"
+        }
+        val end = statusOf(page)
+        fun signed(n: Int) = if (n >= 0) "+$n" else "$n"
+        val summary = "Graveyard farm $stop.\n" +
+            "Torments won $won · soul restores $restores · requests $requests\n" +
+            "Favor ${start.favor} → ${end.favor} (${signed((end.favor ?: 0) - (start.favor ?: 0))}) · soul ${start.soul} → ${end.soul} · torments left ${end.torments}"
+        val fin = FarmProgress(won, 0, 0, 0, requests, 0, restores, status, stop, summary)
+        onProgress(fin, page)
+        return fin
+    }
+
     /** Runs on a background thread. Always ends with a final report() carrying the stop reason. */
     fun run(): FarmProgress {
+        if (opts.graveyard) return runGrave()
         val start = statusOf(page)
         var stop = "finished"
         val kills = opts.kills.coerceIn(1, 500)

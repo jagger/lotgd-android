@@ -113,7 +113,7 @@ fun LoginScreen(vm: GameViewModel) {
 fun GameScreen(vm: GameViewModel, page: Page) {
     var statsOpen by remember { mutableStateOf(false) }
     var farmOpen by remember { mutableStateOf(false) }
-    if (farmOpen) FarmDialog({ farmOpen = false }) { farmOpen = false; vm.farm(it) }
+    if (farmOpen) FarmDialog(graveyard = graveAction(page) !is GraveStep.Unknown, { farmOpen = false }) { farmOpen = false; vm.farm(it) }
     val scroll = rememberScrollState()
     LaunchedEffect(page) { scroll.scrollTo(0) }
     BackHandler { if (vm.inMail) vm.closeMail() else vm.logout() }
@@ -131,7 +131,9 @@ fun GameScreen(vm: GameViewModel, page: Page) {
                 if (section.isNotBlank()) Text(section, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items.forEach { n -> NavChip(n.label, vm.busy) { vm.nav(n) } }
-                    if (farmAction(page, "decline") is FarmStep.Forest && items.any { label -> label.label.contains("look for something", true) })
+                    val grave = graveAction(page) is GraveStep.Menu
+                    if (grave && items.any { it.href.contains("op=search") }) NavChip("Farm torments…", vm.busy) { farmOpen = true }
+                    else if (farmAction(page, "decline") is FarmStep.Forest && items.any { label -> label.label.contains("look for something", true) })
                         NavChip("Farm…", vm.busy) { farmOpen = true }
                 }
             }
@@ -259,7 +261,7 @@ private fun FarmCard(vm: GameViewModel, page: Page) {
     if (run == null) return
     Column(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         run.let {
-            Text("Farming… turns left ${statusOf(page).turns ?: "?"} · kills ${run.kills} · skills ${run.skills} · heals ${run.heals} · fairies ${run.fairies} · requests ${run.requests}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+            Text("Farming… ${statusOf(page).let { if (it.soul != null && it.turns == null) "torments left ${it.torments ?: "?"}" else "turns left ${it.turns ?: "?"}" }} · kills ${run.kills} · skills ${run.skills} · heals ${run.heals} · fairies ${run.fairies} · requests ${run.requests}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
             if (run.status.isNotEmpty()) Text(run.status, color = Color(0xFFFFE066), fontSize = 12.sp)
             Button(onClick = vm::stopFarm, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Stop after this request") }
         }
@@ -268,17 +270,19 @@ private fun FarmCard(vm: GameViewModel, page: Page) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FarmDialog(onDismiss: () -> Unit, onStart: (FarmOpts) -> Unit) {
+private fun FarmDialog(graveyard: Boolean, onDismiss: () -> Unit, onStart: (FarmOpts) -> Unit) {
     var kills by rememberSaveable { mutableStateOf("20") }
     var mode by rememberSaveable { mutableStateOf("look") }
     var fairy by rememberSaveable { mutableStateOf("auto") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Farm the forest") },
+        title = { Text(if (graveyard) "Torment souls" else "Farm the forest") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(kills, { kills = it.filter(Char::isDigit).take(3) }, label = { Text("Fights to win") }, singleLine = true,
+                OutlinedTextField(kills, { kills = it.filter(Char::isDigit).take(3) }, label = { Text(if (graveyard) "Torments to win" else "Fights to win") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                if (graveyard) Text("Restores your soul (costs favor) when it is under 35% of max, before a torment. Never flees, resurrects or leaves the graveyard. Stops when torments run out.", color = Muted, fontSize = 12.sp)
+                else {
                 Text("Search", color = Muted, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("look" to "Look", "thrill" to "Thrillseek", "mix" to "Mix").forEach { (v, l) -> FilterChip(mode == v, { mode = v }, { Text(l) }) }
@@ -288,9 +292,10 @@ private fun FarmDialog(onDismiss: () -> Unit, onStart: (FarmOpts) -> Unit) {
                     listOf("decline" to "Decline", "accept" to "Accept", "auto" to "Accept above 1 gem").forEach { (v, l) -> FilterChip(fairy == v, { fairy = v }, { Text(l) }) }
                 }
                 Text("Heals below 60% HP (before any bank trip), uses your lowest-level special ability in fights below 50% HP, banks gold over 300 (keeps 150). Never runs, shops or attacks players.", color = Muted, fontSize = 12.sp)
+                }
             }
         },
-        confirmButton = { TextButton(enabled = kills.isNotEmpty(), onClick = { onStart(FarmOpts(kills = kills.toIntOrNull() ?: 20, mode = mode, fairy = fairy)) }) { Text("Start farming") } },
+        confirmButton = { TextButton(enabled = kills.isNotEmpty(), onClick = { onStart(FarmOpts(kills = kills.toIntOrNull() ?: 20, mode = mode, fairy = fairy, graveyard = graveyard)) }) { Text("Start farming") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
