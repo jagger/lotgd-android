@@ -10,7 +10,10 @@ import okhttp3.Request
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
 
-const val DEFAULT_URL = "https://lotgd.example/"
+/** No default server: the user types the URL on the login screen. */
+const val DEFAULT_URL = ""
+/** Stand-in so a Client can exist before a server is chosen; the login screen blocks requests until one is. */
+const val NO_SERVER = "https://localhost/"
 private const val SKIN = "legacy:jade.htm" // parser is written against this skin's layout
 
 class LotgdException(msg: String) : Exception(msg)
@@ -25,7 +28,7 @@ class Client(base: String = DEFAULT_URL) {
         }
         @Synchronized override fun loadForRequest(url: HttpUrl) = store.filter { it.matches(url) }
     }
-    // Redirects handled by hand: some servers (example behind Cloudflare) redirect to http:// after
+    // Redirects handled by hand: some servers (e.g. behind Cloudflare) redirect to http:// after
     // login, which would send the session cookie in the clear.
     private val http = OkHttpClient.Builder()
         .cookieJar(jar).followRedirects(false).followSslRedirects(false)

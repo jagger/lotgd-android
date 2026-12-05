@@ -86,7 +86,7 @@ fun LoginScreen(vm: GameViewModel) {
             Text("Saved characters", color = Muted, fontSize = 13.sp)
             vm.characters.forEach { c ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { vm.loginSaved(c) }, enabled = !vm.busy, modifier = Modifier.weight(1f)) { Text("Play as $c") }
+                    Button(onClick = { if (server != vm.server) vm.changeServer(server); vm.loginSaved(c) }, enabled = !vm.busy && server.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Play as $c") }
                     TextButton(onClick = { vm.forget(c) }) { Text("Forget $c") }
                 }
             }
@@ -95,16 +95,16 @@ fun LoginScreen(vm: GameViewModel) {
         OutlinedTextField(name, { name = it }, label = { Text("Character name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(pw, { pw = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(server, { server = it }, label = { Text("Server URL") }, singleLine = true,
+        OutlinedTextField(server, { server = it }, label = { Text("Server URL") }, placeholder = { Text("https://your-lotgd-server.example") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(remember, { remember = it }); Text("Save this character on this device")
         }
         Button(
             onClick = { if (server != vm.server) vm.changeServer(server); vm.login(name.trim(), pw, remember) },
-            enabled = !vm.busy && name.isNotBlank() && pw.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            enabled = !vm.busy && server.isNotBlank() && name.isNotBlank() && pw.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { if (vm.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Log in") }
-        TextButton(onClick = { if (server != vm.server) vm.changeServer(server); vm.refresh() }, enabled = !vm.busy) { Text("Browse without logging in") }
+        TextButton(onClick = { if (server != vm.server) vm.changeServer(server); vm.refresh() }, enabled = !vm.busy && server.isNotBlank()) { Text("Browse without logging in") }
     }
 }
 
@@ -280,6 +280,7 @@ private fun FarmDialog(graveyard: Boolean, defaults: (Boolean) -> FarmOpts, onDi
     var skill by rememberSaveable { mutableStateOf(d.skillBelowPct.toString()) }
     var keep by rememberSaveable { mutableStateOf(d.bankKeep?.toString() ?: "") }  // blank = auto
     var over by rememberSaveable { mutableStateOf(d.bankOver?.toString() ?: "") }
+    var goal by rememberSaveable { mutableStateOf(d.goldGoal.toString()) }
     var restore by rememberSaveable { mutableStateOf(d.restorePct.toString()) }
     @Composable fun num(value: String, onChange: (String) -> Unit, label: String, hint: String? = null) =
         OutlinedTextField(value, { onChange(it.filter(Char::isDigit).take(6)) }, label = { Text(label) }, singleLine = true,
@@ -289,7 +290,7 @@ private fun FarmDialog(graveyard: Boolean, defaults: (Boolean) -> FarmOpts, onDi
         title = { Text(if (graveyard) "Torment souls" else "Farm the forest") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                num(kills, { kills = it.take(3) }, if (graveyard) "Torments to win" else "Fights to win")
+                num(kills, { kills = it.take(3) }, if (graveyard) "Torments to win" else "Fights to win (0 = until gold goal)")
                 if (graveyard) {
                     num(restore, { restore = it.take(3) }, "Restore soul below % of max", "Costs favor. 0 = never restore.")
                     Text("Never flees, resurrects or leaves the graveyard. Stops when torments run out.", color = Muted, fontSize = 12.sp)
@@ -303,6 +304,7 @@ private fun FarmDialog(graveyard: Boolean, defaults: (Boolean) -> FarmOpts, onDi
                         listOf("decline" to "Decline", "accept" to "Accept", "auto" to "Accept above…").forEach { (v, l) -> FilterChip(fairy == v, { fairy = v }, { Text(l) }) }
                     }
                     if (fairy == "auto") num(keepGems, { keepGems = it.take(3) }, "Gems to keep", "Gives the fairy a gem only while you hold more than this.")
+                    num(goal, { goal = it }, "Stop after earning this much gold", "Held + banked, checked between fights. 0 = no gold limit.")
                     num(heal, { heal = it.take(3) }, "Heal when HP is below %")
                     num(skill, { skill = it.take(3) }, "Use cheapest special ability below HP %", "0 = never.")
                     num(keep, { keep = it }, "Gold to keep for heals", "Blank = auto: a full heal's price (ln(level) × (missing HP + 10)) from 75% HP gone.")
@@ -317,7 +319,7 @@ private fun FarmDialog(graveyard: Boolean, defaults: (Boolean) -> FarmOpts, onDi
                     kills = kills.toIntOrNull() ?: d.kills, mode = mode, fairy = fairy, graveyard = graveyard,
                     keepGems = keepGems.toIntOrNull() ?: d.keepGems, healBelowPct = heal.toIntOrNull() ?: d.healBelowPct,
                     skillBelowPct = skill.toIntOrNull() ?: 0, bankKeep = keep.toIntOrNull(), bankOver = over.toIntOrNull(),
-                    restorePct = restore.toIntOrNull() ?: d.restorePct,
+                    restorePct = restore.toIntOrNull() ?: d.restorePct, goldGoal = goal.toIntOrNull() ?: 0,
                 ))
             }) { Text("Start farming") }
         },

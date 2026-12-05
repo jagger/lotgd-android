@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 
 class GameViewModel(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
-    private var client = Client(store.server)
+    private var client = Client(store.server.ifBlank { NO_SERVER })
 
     var page by mutableStateOf<Page?>(null); private set
     var busy by mutableStateOf(false); private set
@@ -57,8 +57,11 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun changeServer(url: String) {
-        store.server = url; server = store.server
-        client = Client(url); page = null
+        var u = url.trim()
+        if (u.isNotEmpty() && !u.contains("://")) u = "https://$u"
+        try { client = Client(u.ifBlank { NO_SERVER }) }
+        catch (e: Exception) { error = "That doesn't look like a valid server URL."; return }
+        store.server = u; server = store.server; page = null
     }
 
     fun login(name: String, password: String, remember: Boolean) = run {
@@ -84,7 +87,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun closeMail() = run { beforeMail?.let { client.go(it) } ?: client.home() }
     fun refresh() = run { client.page?.let { client.go(it.url) } ?: client.home() }
     fun logout() {
-        client = Client(store.server); page = null; error = null
+        client = Client(store.server.ifBlank { NO_SERVER }); page = null; error = null
     }
     fun dismissError() { error = null }
 }

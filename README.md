@@ -2,7 +2,7 @@
 
 Android client for [Legend of the Green Dragon](https://en.wikipedia.org/wiki/Legend_of_the_Green_Dragon),
 a native Kotlin/Compose port of [lotgdcli](https://github.com/jagger/lotgdcli). It logs in to a LoTGD
-2.0.x server (default https://lotgd.example/), parses each page of the jade skin into colored text,
+2.0.x server (you enter its URL on the login screen), parses each page of the jade skin into colored text,
 nav buttons, forms and the character panel, and lets you play by tapping.
 
 - `Parser.kt` — port of `lotgd/parser.py` (Jsoup): body text, navs, forms, stats, shop notes, mail count

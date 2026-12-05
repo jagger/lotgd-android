@@ -12,6 +12,7 @@ data class FarmOpts(
     val keepGems: Int = 1,
     val bankOver: Int? = null,      // gold on hand that triggers a bank trip; null = auto (twice the keep, min 100), 0 = never bank
     val bankKeep: Int? = null,      // gold kept for heals; null = auto (see healReserve)
+    val goldGoal: Int = 0,          // stop once this much gold is earned this run (held + banked); 0 = off
     val graveyard: Boolean = false, // torment souls in the graveyard instead of the forest
     val restorePct: Int = 35,       // graveyard: restore soul (costs favor) below this % of max before a torment
 )
@@ -237,7 +238,7 @@ class Farm(
         if (opts.graveyard) return runGrave()
         val start = statusOf(page)
         var stop = "finished"
-        val kills = opts.kills.coerceIn(1, 500)
+        val kills = if (opts.kills <= 0 && opts.goldGoal > 0) 500 else opts.kills.coerceIn(1, 500)  // 0 fights + a gold goal = run until the gold is earned
         val healBelow = opts.healBelowPct.coerceIn(10, 95)
         var step = 0
         try {
@@ -249,6 +250,8 @@ class Farm(
                 if (!client.loggedIn || Client.isLoggedOut(p)) { stop = "logged out"; break }
                 val text = p.body.joinToString("") { it.text }
                 if (Regex("you have been slain|you are dead", RegexOption.IGNORE_CASE).containsMatchIn(text)) { stop = "died"; break }
+                if (opts.goldGoal > 0 && farmAction(p, "decline") is FarmStep.Forest &&
+                    (st.gold ?: 0) + banked - (start.gold ?: 0) >= opts.goldGoal) { stop = "gold goal of ${opts.goldGoal} reached"; break }
                 val hp = st.hp; val mx = st.maxHp
                 val (bankOver, bankKeep) = limits(st)
                 val use = if (opts.fairy == "auto") (if ((st.gems ?: 0) > opts.keepGems) "accept" else "decline") else opts.fairy

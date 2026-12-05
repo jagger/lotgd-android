@@ -33,12 +33,12 @@ class Store(ctx: Context) {
         return d.copy(
             kills = i("kills", if (graveyard) 10 else d.kills), mode = m["mode"] ?: d.mode, fairy = m["fairy"] ?: d.fairy,
             healBelowPct = i("heal", d.healBelowPct), skillBelowPct = i("skill", d.skillBelowPct), keepGems = i("gems", d.keepGems),
-            bankOver = n("over", d.bankOver), bankKeep = n("keep", d.bankKeep), restorePct = i("restore", d.restorePct),
+            bankOver = n("over", d.bankOver), bankKeep = n("keep", d.bankKeep), restorePct = i("restore", d.restorePct), goldGoal = i("goal", d.goldGoal),
         )
     }
     fun saveFarmOpts(o: FarmOpts) {
         val v = "kills=${o.kills};mode=${o.mode};fairy=${o.fairy};heal=${o.healBelowPct};skill=${o.skillBelowPct};gems=${o.keepGems};" +
-            "over=${o.bankOver ?: "auto"};keep=${o.bankKeep ?: "auto"};restore=${o.restorePct}"
+            "over=${o.bankOver ?: "auto"};keep=${o.bankKeep ?: "auto"};restore=${o.restorePct};goal=${o.goldGoal}"
         prefs.edit().putString(if (o.graveyard) "farm:grave" else "farm:forest", v).apply()
     }
     fun forget(user: String) {

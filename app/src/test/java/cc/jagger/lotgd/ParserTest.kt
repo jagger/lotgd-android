@@ -7,7 +7,7 @@ import org.junit.Test
 /** Counts come from the Python parser (lotgdcli) run over the same saved pages. */
 class ParserTest {
     private fun load(name: String) =
-        parsePage(javaClass.getResource("/pages/$name.html")!!.readText(), "https://lotgd.example/$name.php")
+        parsePage(javaClass.getResource("/pages/$name.html")!!.readText(), "https://lotgd.example.com/$name.php")
 
     private fun check(name: String, navs: Int, forms: Int, stats: Int, title: String) {
         val p = load(name)
