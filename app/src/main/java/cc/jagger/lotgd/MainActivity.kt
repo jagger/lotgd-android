@@ -259,6 +259,9 @@ private fun annotated(segs: List<Seg>, onLink: (Int) -> (() -> Unit)?): Annotate
 private fun FarmCard(vm: GameViewModel, page: Page) {
     val run = vm.farming
     if (run == null) return
+    // keep the screen on (no dimming or lock) for as long as the farm runs
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
     Column(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         run.let {
             Text("Farming… ${statusOf(page).let { if (it.soul != null && it.turns == null) "torments left ${it.torments ?: "?"}" else "turns left ${it.turns ?: "?"}" }} · kills ${run.kills} · skills ${run.skills} · heals ${run.heals} · fairies ${run.fairies} · requests ${run.requests}", fontSize = 13.sp, fontFamily = FontFamily.Monospace)
