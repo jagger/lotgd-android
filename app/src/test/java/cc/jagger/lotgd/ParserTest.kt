@@ -75,3 +75,16 @@ class FarmTest {
         assertEquals("forest.php?op=fight&skill=TS&l=1&c=1", lowestSkill(p)!!.href)
     }
 }
+
+class NavIconTest {
+    private fun icon(href: String, label: String = "x") = navIcon(Nav("", "", label, href))
+    @org.junit.Test fun areasAndFightsGetDistinctIcons() {
+        val areas = listOf("bank", "inn", "forest", "armor", "weapons", "stables", "pvp", "gypsy").map { icon("$it.php?c=1-2") }
+        org.junit.Assert.assertTrue(areas.all { it != null })
+        org.junit.Assert.assertEquals(areas.size, areas.toSet().size)
+        val fight = listOf("forest.php?op=fight&c=1", "forest.php?op=run&c=1", "forest.php?op=fight&skill=MP&l=1&c=1").map { icon(it) }
+        org.junit.Assert.assertEquals(3, fight.toSet().size)
+        org.junit.Assert.assertFalse(fight.any { it in areas })
+        org.junit.Assert.assertNull(icon("news.php?c=1-2"))
+    }
+}

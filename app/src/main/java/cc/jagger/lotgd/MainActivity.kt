@@ -125,12 +125,12 @@ fun GameScreen(vm: GameViewModel, page: Page) {
             if (page.title.isNotBlank()) Text(page.title, fontWeight = FontWeight.SemiBold, color = Accent, fontSize = 13.sp)
             Text(annotated(page.body) { i -> page.navs.getOrNull(i)?.let { n -> { if (!vm.busy) vm.nav(n) } } }, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
             FarmCard(vm, page)
-            page.forms.forEachIndexed { i, f -> FormView(vm, f, key = "${page.url}#$i") }
+            page.forms.forEachIndexed { i, f -> FormView(vm, f, page, key = "${page.url}#$i") }
             val sections = page.navs.filter { !it.inline }.groupBy { it.section }
             sections.forEach { (section, items) ->
                 if (section.isNotBlank()) Text(section, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items.forEach { n -> NavChip(n.label, vm.busy) { vm.nav(n) } }
+                    items.forEach { n -> NavChip(navIcon(n)?.let { "$it ${n.label}" } ?: n.label, vm.busy) { vm.nav(n) } }
                     val grave = graveAction(page) is GraveStep.Menu
                     if (grave && items.any { it.href.contains("op=search") }) NavChip("Farm torments…", vm.busy) { farmOpen = true }
                     else if (farmAction(page, "decline") is FarmStep.Forest && items.any { label -> label.label.contains("look for something", true) })
@@ -190,7 +190,7 @@ private fun NavChip(label: String, busy: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FormView(vm: GameViewModel, form: Form, key: String) {
+private fun FormView(vm: GameViewModel, form: Form, page: Page, key: String) {
     val values = remember(key) { mutableStateMapOf<String, String>().apply { form.fields.forEach { put(it.name, it.value) } } }
     val visible = form.fields.filter { it.kind != "hidden" }
     Column(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,6 +223,17 @@ private fun FormView(vm: GameViewModel, form: Form, key: String) {
                     singleLine = f.kind != "textarea", modifier = Modifier.fillMaxWidth(),
                     visualTransformation = if (f.kind == "password") PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                 )
+            }
+        }
+        bankAllButtons(form, page)?.let { all ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                all.forEach { (b, field, n) ->
+                    Button(onClick = {
+                        vm.submit(form, values.mapValues { listOf(it.value) }.filter { (k, v) -> v[0].isNotEmpty() || form.fields.any { f -> f.name == k && f.kind != "checkbox" } } + (field to listOf(n.toString())), b)
+                    }, enabled = !vm.busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("${if (b.label.contains("deposit", true)) "🏦 Deposit" else "💰 Withdraw"} all ($n)")
+                    }
+                }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -328,4 +339,43 @@ private fun FarmDialog(graveyard: Boolean, defaults: (Boolean) -> FarmOpts, onDi
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** One emoji per major village area and per fight action, so the menu can be scanned by eye. */
+internal fun navIcon(n: Nav): String? {
+    val href = n.href
+    when {
+        Regex("op=fight&skill=").containsMatchIn(href) -> return "✨"
+        Regex("op=fight&auto=").containsMatchIn(href) -> return "⏩"
+        Regex("op=fight\\b").containsMatchIn(href) -> return "⚔️"
+        Regex("op=run\\b").containsMatchIn(href) -> return "🏃"
+    }
+    if (n.label.contains("gem", true)) return "💎"
+    return when (Regex("^([a-z]+)\\.php\\?c=[^&]*$").find(href)?.groupValues?.get(1)) {
+        "bank" -> "🏦"
+        "inn" -> "🍺"
+        "forest" -> "🌲"
+        "armor" -> "🛡️"
+        "weapons" -> "🗡️"
+        "stables" -> "🐴"
+        "gypsy" -> "🔮"
+        "pvp" -> "🤺"
+        else -> null
+    }
+}
+
+/** For a bank deposit/withdraw form: (button, amount field, gold) per button, to move everything in one tap. */
+internal fun bankAllButtons(form: Form, page: Page): List<Triple<Button, String, Int>>? {
+    if (!form.action.contains("bank.php")) return null
+    val field = form.fields.firstOrNull { it.kind == "text" }?.name ?: return null
+    val st = statusOf(page)
+    val banked = farmNum(page.stats.firstOrNull { it.label == "Bankgold" }?.value)
+    return form.buttons.mapNotNull { b ->
+        val n = when {
+            b.label.contains("deposit", true) -> st.gold
+            b.label.contains("withdraw", true) -> banked
+            else -> null
+        }
+        if (n != null && n > 0) Triple(b, field, n) else null
+    }.ifEmpty { null }
 }
